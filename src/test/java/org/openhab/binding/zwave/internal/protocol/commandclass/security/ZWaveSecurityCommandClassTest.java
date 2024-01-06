@@ -70,17 +70,19 @@ public class ZWaveSecurityCommandClassTest {
         Mockito.doNothing().when(controllerRx).enqueue(argumentRx.capture());
 
         ZWaveEndpoint endpoint = Mockito.mock(ZWaveEndpoint.class);
-        //
-        // // Create the receive node
-        // ZWaveSecurityCommandClass securityRx = new ZWaveSecurityCommandClass(nodeRx, controllerRx, endpoint);
+
+        // Create the receive node
+        ZWaveSecurityCommandClass securityRx = new ZWaveSecurity0CommandClass(nodeRx, controllerRx, endpoint);
+        ZWaveSecurityNetworkKeys keys = new ZWaveSecurityNetworkKeys();
+        // keys.addKey(ZWaveKeyType.S0, TEST_KEY);
         // securityRx.setNetworkKey(TEST_KEY);
         //
         // // Create the transmit node
-        // ZWaveSecurityCommandClass securityTx = new ZWaveSecurityCommandClass(nodeTx, controllerTx, endpoint);
+        // ZWaveSecurityCommandClass securityTx = new ZWaveSecurity0CommandClass(nodeTx, controllerTx, endpoint);
         // securityTx.setNetworkKey(TEST_KEY);
         //
         // // Create the nonce request in the transmit node, and send it to the receive node
-        // ZWaveCommandClassTransactionPayload nonceGet = securityTx.getSecurityNonceGet();
+        // ZWaveMessagePayloadTransaction nonceGet = securityTx.buildSecurityNonceGet();
         // securityRx.handleSecurityNonceGet(nonceGet, 0);
         //
         // // We should have captured the nonce report
