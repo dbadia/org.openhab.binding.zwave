@@ -37,6 +37,15 @@ public class CommandClassSecurity2V1ParseTest {
     }
 
     @Test
+    public void testParsePublicKeyReport() {
+        // From a real PUBLIC_KEY_REPORT sent by a joining node
+        String publicKey = "b27311ab2257c3f74ddfb980da7b37a683c96831986e5a9c275faea52b8b7f01";
+        Map<String, Object> response = CommandClassSecurity2V1.parsePublicKeyReport(HEX.parseHex("9f0800" + publicKey));
+        assertEquals(false, response.get("INCLUDING_NODE"));
+        assertArrayEquals(HEX.parseHex(publicKey), (byte[]) response.get("NODE_PUBLIC_KEY_BYTES"));
+    }
+
+    @Test
     public void testParseNonceReportSequenceNumberIsUnsignedInt() {
         Map<String, Object> response = CommandClassSecurity2V1.parseNonceReport(HEX.parseHex("9f029100"));
         assertEquals(Integer.valueOf(0x91), response.get("SEQUENCE_NUMBER"));

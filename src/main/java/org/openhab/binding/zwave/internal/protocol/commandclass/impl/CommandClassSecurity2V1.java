@@ -205,9 +205,8 @@ public class CommandClassSecurity2V1 {
         BitSet bitSet = BitSet.valueOf(new byte[] { payload[2] });
         responseTable.put("INCLUDING_NODE", bitSet.get(0));
 
-        // ECDH Public key
-        byte[] publicKeyBytes = new byte[payload.length - 3];
-        System.arraycopy(payload, 1, publicKeyBytes, 0, payload.length - 3);
+        // ECDH Public key, follows the command class, command and flags bytes
+        byte[] publicKeyBytes = Arrays.copyOfRange(payload, 3, payload.length);
         responseTable.put("NODE_PUBLIC_KEY_BYTES", publicKeyBytes);
         logger.debug("SECURITY_2_INC << PUBLIC_KEY_REPORT includingNode={} deviceEcdhPublicKeyBytesLength={}",
                 bitSet.get(0), publicKeyBytes.length);
