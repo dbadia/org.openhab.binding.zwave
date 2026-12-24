@@ -107,8 +107,6 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     // CC:009F.01.00.11.006 The Nonce length MUST be 13 bytes
     private static final int SPAN_NONCE_SIZE = 13;
 
-    private static final long _60_SECONDS_MILLIS = TimeUnit.SECONDS.toMillis(60);
-
     private static final Random INSECURE_RANDOM = new Random();
 
     private static final Logger logger = LoggerFactory.getLogger(ZWaveSecurity2CommandClass.class);
@@ -241,7 +239,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      * Flag that is periodically checked by ZWaveNodeInitStageAdvancer to see if secure pairing should continue
      */
     @XStreamOmitField
-    private AtomicBoolean continueSecureInclusion = new AtomicBoolean(true);
+    @VisibleForTesting
+    AtomicBoolean continueSecureInclusion = new AtomicBoolean(true);
 
     /**
      * Used in conjunction with {@link #continueSecureInclusion}. If continueSecurePairing == true,
@@ -287,11 +286,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     ZWaveSpanStorage spanStorage = new ZWaveSpanStorage();
 
     /**
-     * The spec says if decryption fails, we should reset the SPAN. This field is used to ensure we do so only once,
-     * otherwise we will loop forever
+     * CC:009F.01.00.11.01D a decryption failure resyncs the SPAN by sending a Nonce Report with SOS. This limits the
+     * number of consecutive resyncs so we don't loop forever with a node whose messages we can never decrypt
      */
+    private static final int MAX_CONSECUTIVE_DECRYPTION_RESYNCS = 3;
+
+    @VisibleForTesting
     @XStreamOmitField
-    private long timestampOfLastSentNonceReportDueToDecryptFailureMillis = 0;
+    int decryptionResyncsSinceLastSuccess = 0;
 
     /**
      * Used for co-ordination of if/when the TRANSFER_END command was received
@@ -512,11 +514,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
              */
             // @formatter:on
             if (lastREISentToNode == null) {
-                logger.error(
-                        "NODE {}: S2 decapsulation error, message dropped: node sent SEI but lastNonceGenerated is null",
+                logger.error("NODE {}: S2 decapsulation error: node sent SEI but lastNonceGenerated is null",
                         getNode().getNodeId());
-                // TODO: stop pairing
-                return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
+                return resyncSpanAfterDecryptionFailure();
             }
             /*
              * The encapsulation command does not identify the key, so try each key the node may be using. During
@@ -533,6 +533,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     spanStorage.establish(candidateKey, inboundSpanGenerator);
                     // Clear the REI since we used the data to build the SPAN
                     lastREISentToNode = null;
+                    decryptionResyncsSinceLastSuccess = 0;
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug("NODE: {} decryption of new SPAN with key {} failed because of {}",
@@ -552,7 +553,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             for (int i = 0; i < 5; i++) {
                 try {
                     byte[] nonce = spanStorage.getNextIv();
-                    return getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption), nonce, aad);
+                    byte[] plaintext = getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption),
+                            nonce, aad);
+                    decryptionResyncsSinceLastSuccess = 0;
+                    return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug(
                             "NODE: {} decryption attempt with key {} and nonce #{} failed because of {}, trying next nonce",
@@ -561,28 +565,36 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             }
         }
 
-        if (performingSecureInclusion.get()) {
-            // Don't send nonce report during secure inclusion since we just created the SPAN
-            continueSecureInclusion.set(false); // TODO: anything else?
-            logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=DECRYPT_ERROR ", getNode().getNodeId());
-            return null;
-        } else if (timestampOfLastSentNonceReportDueToDecryptFailureMillis + _60_SECONDS_MILLIS > System
-                .currentTimeMillis()) {
-            // If decryption fails, send the Nonce report once, but only once. The spec isn't clear on this, but if the
-            // first reset doesn't work, chances are others won't either
-            logger.error("NODE: {} decryption failed multiple times and after SPAN reset.  Giving up",
-                    getNode().getNodeId());
+        return resyncSpanAfterDecryptionFailure();
+    }
+
+    /**
+     * CC:009F.01.00.11.01D If the maximum number of iterations is reached without successful decryption, a Nonce
+     * Report MUST be sent to the Sender with the SOS flag set and containing a new REI. At the same time, the
+     * Receiver MUST invalidate the SPAN table entry for the Sender NodeID.
+     * CC:009F.01.00.11.020 If authentication of a new SPAN fails, the Receiver MUST go to step 2 (send a Nonce Report)
+     *
+     * @return always null since the message could not be decrypted
+     */
+    private byte[] resyncSpanAfterDecryptionFailure() {
+        if (decryptionResyncsSinceLastSuccess >= MAX_CONSECUTIVE_DECRYPTION_RESYNCS) {
+            // The node is not able to use any SPAN we give it, most likely the keys don't match
+            spanStorage.invalidate();
+            if (performingSecureInclusion.get()) {
+                continueSecureInclusion.set(false);
+                logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=DECRYPT_ERROR after {} SPAN resyncs",
+                        getNode().getNodeId(), decryptionResyncsSinceLastSuccess);
+            } else {
+                logger.error("NODE {}: decryption failed after {} SPAN resyncs, message dropped", getNode().getNodeId(),
+                        decryptionResyncsSinceLastSuccess);
+            }
             return null;
         }
-        /*
-         * CC:009F.01.00.11.01D If the maximum number of iterations is reached without successful decryption, a
-         * Nonce Report MUST be sent to the Sender with the SOS flag set and containing a new REI. At the same time,
-         * the Receiver MUST invalidate the SPAN table entry for the Sender NodeID.
-         */
-        logger.debug("NODE: {} resetting SPAN after decryption failure, sending NonceReport", getNode().getNodeId());
-        spanStorage.invalidate();
+        decryptionResyncsSinceLastSuccess++;
+        logger.debug("NODE {}: decryption failed, resyncing SPAN by sending NONCE_REPORT with SOS (attempt {} of {})",
+                getNode().getNodeId(), decryptionResyncsSinceLastSuccess, MAX_CONSECUTIVE_DECRYPTION_RESYNCS);
+        // Generates a new REI and invalidates the SPAN
         buildAndSendNonceReport(PreAgreedNonceType.SPAN);
-        timestampOfLastSentNonceReportDueToDecryptFailureMillis = System.currentTimeMillis();
         return null;
     }
 

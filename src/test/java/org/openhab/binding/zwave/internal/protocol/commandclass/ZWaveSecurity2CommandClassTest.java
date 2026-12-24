@@ -219,6 +219,46 @@ public class ZWaveSecurity2CommandClassTest {
     }
 
     @Test
+    public void testDecryptionFailureResyncsSpanThenGivesUp() throws Exception {
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node.getNodeId()).thenReturn(0x01);
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x02);
+        Mockito.when(controller.getSecurityKeys()).thenReturn(CryptoInitTestHelper.keys);
+        ZWaveSecurity2CommandClass controllerSide = new ZWaveSecurity2CommandClass(node, controller,
+                Mockito.mock(ZWaveEndpoint.class));
+        controllerSide.setNetworkKeys(CryptoInitTestHelper.keys);
+        controllerSide.deriveTempKeysFromPrk(PRK);
+        controllerSide.setIsPairing(true);
+        controllerSide.lastREISentToNode = REI.clone();
+
+        // The node derived a different temporary key, so none of its messages can be decrypted
+        ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
+        deviceSide.deriveTempKeysFromPrk(HEX.parseHex("00000000000000000000000000000000"));
+        deviceSide.spanStorage.establish(ZWaveKeyType.S2_TEMP, instantiateSpan(deviceSide, ZWaveKeyType.S2_TEMP));
+        byte[] encapsulated = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
+                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
+
+        byte[] previousRei = controllerSide.lastREISentToNode;
+        for (int i = 1; i <= 3; i++) {
+            assertNull(controllerSide.decapsulateSecurityMessage(encapsulated));
+            // CC:009F.01.00.11.01D a NONCE_REPORT with SOS and a new REI is sent to resync the SPAN
+            Mockito.verify(controller, Mockito.times(i)).enqueueNonce(Mockito.any());
+            assertNotNull(controllerSide.lastREISentToNode);
+            assertFalse(java.util.Arrays.equals(previousRei, controllerSide.lastREISentToNode));
+            previousRei = controllerSide.lastREISentToNode;
+            assertFalse(controllerSide.spanStorage.isEstablished());
+            assertTrue(controllerSide.continueSecureInclusion.get());
+        }
+
+        // Give up after the maximum number of resyncs
+        assertNull(controllerSide.decapsulateSecurityMessage(encapsulated));
+        Mockito.verify(controller, Mockito.times(3)).enqueueNonce(Mockito.any());
+        assertFalse(controllerSide.continueSecureInclusion.get());
+    }
+
+    @Test
     public void testCompleteSecureInclusionDiscardsTempKeys() throws Exception {
         ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
         s2.setNetworkKeys(CryptoInitTestHelper.keys);
