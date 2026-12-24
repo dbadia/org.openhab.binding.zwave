@@ -298,13 +298,13 @@ public class CommandClassSecurity2V1 {
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         int index = 2;
-        byte sequenceNumber = (byte) (payload[index++] & 0xFF);
+        int sequenceNumber = payload[index++] & 0xFF;
         responseTable.put("SEQUENCE_NUMBER", sequenceNumber);
 
         byte outOfSyncMask = (byte) (payload[index++] & 0xFF);
         // Parse MOS and SOS
         responseTable.put("SOS", Boolean.valueOf((outOfSyncMask & 0x1) == 1));
-        responseTable.put("MOS", Boolean.valueOf((outOfSyncMask & 0x2) == 1));
+        responseTable.put("MOS", Boolean.valueOf((outOfSyncMask & 0x2) != 0));
 
         if (payload.length >= index + NONCE_LENGTH_BYTES) {
             byte[] nonce = new byte[NONCE_LENGTH_BYTES];
@@ -385,9 +385,10 @@ public class CommandClassSecurity2V1 {
         logger.trace("Parsing SECURITY_2_TRANSFER_END");
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
-        byte bitmask = (byte) (payload[0] & 0xFF);
-        responseTable.put("KEY_REQUEST_COMPLETE", Boolean.valueOf((bitmask & 0x0) == 1));
-        responseTable.put("KEY_VERIFIED", Boolean.valueOf((bitmask & 0x1) == 1));
+        // payload[0] is the command class, payload[1] is the command
+        byte bitmask = (byte) (payload[2] & 0xFF);
+        responseTable.put("KEY_REQUEST_COMPLETE", Boolean.valueOf((bitmask & 0x1) != 0));
+        responseTable.put("KEY_VERIFIED", Boolean.valueOf((bitmask & 0x2) != 0));
 
         logger.debug("SECURITY_2_INC << TRANSFER_END keyRequestComplete={} keyVerified={}",
                 responseTable.get("KEY_REQUEST_COMPLETE"), responseTable.get("KEY_VERIFIED"));
@@ -402,7 +403,7 @@ public class CommandClassSecurity2V1 {
         int msgOffset = 2;
 
         // Parse 'Sequence'
-        responseTable.put("SEQUENCE", Integer.valueOf(payload[msgOffset++]));
+        responseTable.put("SEQUENCE", Integer.valueOf(payload[msgOffset++] & 0xFF));
 
         // Parse 'Extension' and 'Encrypted Extension'
         BitSet bitSet = BitSet.valueOf(new byte[] { payload[msgOffset++] });
