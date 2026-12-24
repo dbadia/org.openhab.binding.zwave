@@ -71,10 +71,9 @@ public class ZWaveCryptoAesCtrDrbgImplV11Test {
                 personalizationString);
         // ZwaveCryptoCtrDebugJsPort3 ctr = new ZwaveCryptoCtrDebugJsPort3(bitLength, false, entropy, nonce,
         // personalizationString);
-        byte[] bytes = new byte[13];
-        // random.nextBytes(bytes);
         ctr.reseed(entropyInputReseed, additionalInputReseed);
-        bytes = ctr.generate(bytes.length, null);
+        byte[] bytes = ctr.generate(64, null);
+        bytes = ctr.generate(64, null);
         assertEquals(
                 "52f5e718bf48d99e498775c00378e545799bb2059aef0b74be573d8283f02b5293917913bc8f26fc23760a1c86c3f5c844857419868eafeb17c9248227d026b8"
                         .toLowerCase(),

@@ -14,8 +14,6 @@ public class ZwaveCryptoCtrDebugJsPort {
     private final int keySize;
     private final int blkSize = 16;
     private final byte[] slab;
-    private final byte[] K;
-    private final byte[] V;
     private final boolean derivation;
     private boolean initialized;
 
@@ -24,8 +22,6 @@ public class ZwaveCryptoCtrDebugJsPort {
         this.keySize = bits / 8;
         int entSize = this.keySize + this.blkSize;
         this.slab = new byte[entSize];
-        this.K = Arrays.copyOfRange(slab, 0, keySize);
-        this.V = Arrays.copyOfRange(slab, keySize, entSize);
         this.derivation = derivation;
         this.initialized = false;
 
@@ -48,7 +44,7 @@ public class ZwaveCryptoCtrDebugJsPort {
             }
         }
         Arrays.fill(slab, (byte) 0);
-        System.arraycopy(V, 0, ctr, 0, V.length);
+        System.arraycopy(slab, keySize, ctr, 0, blkSize);
         update(seed);
         initialized = true;
     }
@@ -102,9 +98,13 @@ public class ZwaveCryptoCtrDebugJsPort {
         return Arrays.copyOfRange(out, 0, len);
     }
 
+    private byte[] key() {
+        return Arrays.copyOfRange(slab, 0, keySize);
+    }
+
     private byte[] next() {
         incrementCounter();
-        return encryptAES128ECB(ctr, K);
+        return encryptAES128ECB(ctr, key());
     }
 
     private void incrementCounter() {
@@ -125,7 +125,7 @@ public class ZwaveCryptoCtrDebugJsPort {
             newSlab[i] ^= seed[i];
         }
         System.arraycopy(newSlab, 0, slab, 0, slab.length);
-        System.arraycopy(V, 0, ctr, 0, V.length);
+        System.arraycopy(slab, keySize, ctr, 0, blkSize);
     }
 
     private byte[] derive(byte[]... inputs) {
@@ -145,7 +145,7 @@ public class ZwaveCryptoCtrDebugJsPort {
             pos += input.length;
         }
         S[pos] = (byte) 0x80;
-        return encryptAES128ECB(S, K);
+        return encryptAES128ECB(S, key());
     }
 
     private byte[] encryptAES128ECB(byte[] data, byte[] key) {
