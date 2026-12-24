@@ -40,7 +40,7 @@ public class ZWaveCryptoAesCtrDrbgJdk implements ZWaveCryptoAesCtrDrbg {
      */
     @Override
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(byte[] entropyInputBytes,
-            boolean makePredictionResistant) throws ZWaveCryptoException {
+            byte[] personalizationString, boolean makePredictionResistant) throws ZWaveCryptoException {
         final int strength = 128; // TODO:is this right? is it ignored?
         Capability capability = Capability.NONE;
         try {

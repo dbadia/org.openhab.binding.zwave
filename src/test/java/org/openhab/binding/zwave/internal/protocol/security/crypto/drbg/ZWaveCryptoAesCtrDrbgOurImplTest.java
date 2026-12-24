@@ -38,8 +38,8 @@ public class ZWaveCryptoAesCtrDrbgOurImplTest {
     public void testSameEntropyGivesSameSequence() throws Exception {
         byte[] entropy = HEX.parseHex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
         ZWaveCryptoAesCtrDrbgOurImpl impl = new ZWaveCryptoAesCtrDrbgOurImpl();
-        SecureRandom a = impl.buildAesCounterModeDeterministicRandomNumberGenerator(entropy, false);
-        SecureRandom b = impl.buildAesCounterModeDeterministicRandomNumberGenerator(entropy, false);
+        SecureRandom a = impl.buildAesCounterModeDeterministicRandomNumberGenerator(entropy, new byte[32], false);
+        SecureRandom b = impl.buildAesCounterModeDeterministicRandomNumberGenerator(entropy, new byte[32], false);
         byte[] a1 = new byte[16];
         byte[] a2 = new byte[16];
         byte[] b1 = new byte[16];
@@ -68,6 +68,6 @@ public class ZWaveCryptoAesCtrDrbgOurImplTest {
     @Test
     public void testRejectsWrongEntropyLength() {
         assertThrows(ZWaveCryptoException.class, () -> new ZWaveCryptoAesCtrDrbgOurImpl()
-                .buildAesCounterModeDeterministicRandomNumberGenerator(new byte[16], false));
+                .buildAesCounterModeDeterministicRandomNumberGenerator(new byte[16], new byte[32], false));
     }
 }

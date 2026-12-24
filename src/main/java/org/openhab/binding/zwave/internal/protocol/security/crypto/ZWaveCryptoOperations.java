@@ -2,7 +2,6 @@ package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
 import static org.openhab.binding.zwave.internal.protocol.SerialMessage.bb2hex;
 
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.PrivateKey;
@@ -59,8 +58,10 @@ public class ZWaveCryptoOperations {
 
     public static final byte[] CKDF_TEMP_EXTRACT_CONSTANT = new byte[16];
 
-    // per CC:009F.01.00.11.00F
-    private static final byte[] SPAN_PERSONALIZATION_STRING = "PersonalizationString".getBytes(StandardCharsets.UTF_8);
+    /*
+     * ConstantNK = 0x55 repeated 15 times
+     */
+    public static final byte[] CKDF_NETWORK_KEY_EXPAND_CONSTANT = new byte[15];
     // per CC:009F.01.00.11.016
     private static final byte[] NONCE_NONE = new byte[0];
 
@@ -92,6 +93,9 @@ public class ZWaveCryptoOperations {
 
         aByte = (byte) (0x88 & 0xFF);
         Arrays.fill(CONST_ENTROPHY_INPUT_CONSTANT, aByte);
+
+        aByte = 0x55 & 0xFF;
+        Arrays.fill(CKDF_NETWORK_KEY_EXPAND_CONSTANT, aByte);
     }
 
     protected ZWaveCryptoOperations(ZWaveSecurityNetworkKeys networkSecurityKeys, ZWaveCryptoAesAeadCcm aeadCcmProvider,
@@ -182,11 +186,13 @@ public class ZWaveCryptoOperations {
     }
 
     /**
-     * TODO:DB zDoc
+     * 3.6.4.9.1 SPAN Instantiation
      *
+     * @param personalizationString TempPersonalizationString during inclusion, otherwise the PersonalizationString
+     *            derived from the permanent network key (see {@link #deriveNetworkKeys(SecretKey)})
      */
-    public SecureRandom instantiateSpan(byte[] senderEntrophyInput, byte[] receiverEntrophyInput)
-            throws ZWaveCryptoException {
+    public SecureRandom instantiateSpan(byte[] senderEntrophyInput, byte[] receiverEntrophyInput,
+            byte[] personalizationString) throws ZWaveCryptoException {
         // 3.6.4.9.1 SPAN Instantiation
         // Mix the 32 bytes EI into MEI, using CKDF-MEI-Extract and CKDF-MEI-Expand functions
         // CC:009F.01.00.11.00F The CTR_DRBG MUST be instantiated using the following profile
@@ -205,7 +211,33 @@ public class ZWaveCryptoOperations {
         byte[] noncePrk = performAesCmac(constNonceKey, senderEntrophyInput, receiverEntrophyInput);
         SecretKey noncePrkKey = buildAESKeyFromBytes(noncePrk);
         byte[] mei = computeMei(noncePrkKey);
-        return ctrDrbgProvider.buildAesCounterModeDeterministicRandomNumberGenerator(mei, false);
+        return ctrDrbgProvider.buildAesCounterModeDeterministicRandomNumberGenerator(mei, personalizationString, false);
+    }
+
+    public record NetworkKeyExpansion(SecretKey keyCcm, byte[] personalizationString, SecretKey keyMpan) {
+    }
+
+    /**
+     * Derives the keys used for a permanent network key per CC:009F.01.00.11.090
+     */
+    public static NetworkKeyExpansion deriveNetworkKeys(SecretKey permanentNetworkKey) throws ZWaveCryptoException {
+        // @formatter:off
+        /*
+         * 3.6.4.7.3.1 CKDF-NetworkKeyExpand (PNK, ConstantNK) -> {KeyCCM, PersonalizationString, KeyMPAN}
+         *      o ConstantNK = 0x55 repeated 15 times
+         *      o T1 = CMAC(PNK, ConstantNK | 0x01)
+         *      o T2 = CMAC(PNK, T1 | ConstantNK | 0x02)
+         *      o T3 = CMAC(PNK, T2 | ConstantNK | 0x03)
+         *      o T4 = CMAC(PNK, T3 | ConstantNK | 0x04)
+         *      o KeyCCM = T1, PersonalizationString = T2 | T3, KeyMPAN = T4
+         */
+        // @formatter:on
+        byte[] t1 = performAesCmac(permanentNetworkKey, CKDF_NETWORK_KEY_EXPAND_CONSTANT, new byte[] { 0x01 });
+        byte[] t2 = performAesCmac(permanentNetworkKey, t1, CKDF_NETWORK_KEY_EXPAND_CONSTANT, new byte[] { 0x02 });
+        byte[] t3 = performAesCmac(permanentNetworkKey, t2, CKDF_NETWORK_KEY_EXPAND_CONSTANT, new byte[] { 0x03 });
+        byte[] t4 = performAesCmac(permanentNetworkKey, t3, CKDF_NETWORK_KEY_EXPAND_CONSTANT, new byte[] { 0x04 });
+        return new NetworkKeyExpansion(new SecretKeySpec(t1, "AES"), ArrayUtils.addAll(t2, t3),
+                new SecretKeySpec(t4, "AES"));
     }
 
     @VisibleForTesting

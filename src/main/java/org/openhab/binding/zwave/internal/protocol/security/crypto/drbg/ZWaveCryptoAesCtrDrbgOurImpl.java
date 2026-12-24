@@ -10,8 +10,9 @@ import org.openhab.binding.zwave.internal.protocol.security.crypto.drbg.old.Zwav
 import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesCtrDrbg;
 
 /**
- * AES-128 CTR_DRBG per CC:009F.01.00.11.016: no derivation function, no reseed counter, personalization string of
- * 0x00 repeated 32 times.
+ * AES-128 CTR_DRBG with no derivation function and no reseed counter. Used for both the PRNG (CC:009F.01.00.11.016,
+ * personalization string of 0x00 repeated 32 times) and the SPAN generator (CC:009F.01.00.11.00F, personalization
+ * string derived from the network key).
  *
  * @author Dave Badia
  */
@@ -22,11 +23,11 @@ public class ZWaveCryptoAesCtrDrbgOurImpl implements ZWaveCryptoAesCtrDrbg {
 
     @Override
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(byte[] entrophyBytes,
-            boolean makePredictionResistant) throws ZWaveCryptoException {
+            byte[] personalizationString, boolean makePredictionResistant) throws ZWaveCryptoException {
         if (makePredictionResistant) {
             throw new ZWaveCryptoException("Prediction resistance requires an entropy source");
         }
-        return build(entrophyBytes, ZERO_PERSONALIZATION_STRING, null);
+        return build(entrophyBytes, personalizationString, null);
     }
 
     @Override

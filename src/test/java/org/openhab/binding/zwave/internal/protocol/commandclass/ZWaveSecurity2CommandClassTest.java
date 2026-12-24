@@ -16,6 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.HexFormat;
 
+import javax.crypto.spec.SecretKeySpec;
+
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +30,10 @@ import org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClas
 import org.openhab.binding.zwave.internal.protocol.initialization.InitializationTestHelper;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTestHelper;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.NetworkKeyExpansion;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 
 public class ZWaveSecurity2CommandClassTest {
@@ -57,13 +63,29 @@ public class ZWaveSecurity2CommandClassTest {
 
     @Test
     public void testDeriveNetworkKeys() throws Exception {
-        // TODO:
-        // const ret = deriveNetworkKeys(prk);
-        // t.deepEqual(ret.keyCCM, Buffer.from("ad38204ab4d5d0a8b2c3c78ec4faf331", "hex"));
-        // t.deepEqual(ret.keyMPAN, Buffer.from("017070bc421f47fe8c0315bfab605d70", "hex"));
-        // t.deepEqual(ret.personalizationString,
-        // Buffer.from("8bece5005a4cdcfa855d597b2590eeb38b35b2e7a90d55ca8c8a2507d4a182ff", "hex"));
-        // t.deepEqual("done", "done");
+        // Vectors from zwave-js deriveNetworkKeys test
+        NetworkKeyExpansion ret = ZWaveCryptoOperations
+                .deriveNetworkKeys(new SecretKeySpec(HEX.parseHex("6713a485315e7960f918714a4ec0541c"), "AES"));
+        assertEquals("ad38204ab4d5d0a8b2c3c78ec4faf331", HEX.formatHex(ret.keyCcm().getEncoded()));
+        assertEquals("017070bc421f47fe8c0315bfab605d70", HEX.formatHex(ret.keyMpan().getEncoded()));
+        assertEquals("8bece5005a4cdcfa855d597b2590eeb38b35b2e7a90d55ca8c8a2507d4a182ff",
+                HEX.formatHex(ret.personalizationString()));
+    }
+
+    @Test
+    public void testPersonalizationStringFor() throws Exception {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        assertThrows(ZWaveCryptoException.class, () -> s2.personalizationStringFor(ZWaveKeyType.S2_TEMP));
+
+        s2.deriveTempKeysFromPrk(HEX.parseHex("6713a485315e7960f918714a4ec0541c"));
+        assertEquals("b269a7bb020a8fc2cc28ac4c8b8fb6f531a332eb2a494d1fc4ba5cb591ac8b9c",
+                HEX.formatHex(s2.personalizationStringFor(ZWaveKeyType.S2_TEMP)));
+
+        byte[] expected = ZWaveCryptoOperations
+                .deriveNetworkKeys(CryptoInitTestHelper.keys.getKey(ZWaveKeyType.S2_AUTHENTICATED))
+                .personalizationString();
+        assertArrayEquals(expected, s2.personalizationStringFor(ZWaveKeyType.S2_AUTHENTICATED));
     }
 
     @Disabled // "java.lang.SecurityException: Invalid signature file digest for Manifest main attributes" whenever

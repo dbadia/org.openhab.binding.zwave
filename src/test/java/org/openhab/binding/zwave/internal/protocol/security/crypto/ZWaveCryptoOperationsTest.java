@@ -1,13 +1,16 @@
 package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
+import java.security.SecureRandom;
 import java.util.HexFormat;
 
 import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.drbg.ZWaveCryptoAesCtrDrbgOurImpl;
 
 public class ZWaveCryptoOperationsTest {
     private static final HexFormat HEX = HexFormat.of();
@@ -36,5 +39,38 @@ public class ZWaveCryptoOperationsTest {
         byte[] actual = ZWaveCryptoOperationsFactory.getCryptoProvider().computeMei(noncePrkKey);
         assertEquals("bacfa8c486ac1b6f74d0f560e647e68972b7d18d256ad7fa5552fa8a5769519d".toLowerCase(),
                 HEX.formatHex(actual));
+    }
+
+    @Test
+    public void testSpanNonceFromNetworkKeyPersonalizationString() throws Exception {
+        // zwave-js vectors: NoncePRK -> MEI, network key -> PersonalizationString, then the first SPAN
+        ZWaveCryptoAesCtrDrbgOurImpl ctrDrbg = new ZWaveCryptoAesCtrDrbgOurImpl();
+        SecretKey key = new SecretKeySpec(HEX.parseHex("6713a485315e7960f918714a4ec0541c"), "AES");
+        byte[] mei = ZWaveCryptoOperationsFactory.getCryptoProvider().computeMei(key);
+        byte[] personalizationString = ZWaveCryptoOperations.deriveNetworkKeys(key).personalizationString();
+        SecureRandom span = ctrDrbg.buildAesCounterModeDeterministicRandomNumberGenerator(mei, personalizationString,
+                false);
+        byte[] nonce = new byte[13];
+        span.nextBytes(nonce);
+        assertEquals("23af81e2db91cd015abac40954", HEX.formatHex(nonce));
+    }
+
+    @Test
+    public void testInstantiateSpanUsesPersonalizationString() throws Exception {
+        ZWaveCryptoOperations ops = new ZWaveCryptoOperations(null, null, new ZWaveCryptoAesCtrDrbgOurImpl(), null,
+                null);
+        byte[] senderEi = HEX.parseHex("00112233445566778899aabbccddeeff");
+        byte[] receiverEi = HEX.parseHex("ffeeddccbbaa99887766554433221100");
+        byte[] psA = new byte[32];
+        byte[] psB = new byte[32];
+        psB[0] = 1;
+        byte[] a1 = new byte[13];
+        byte[] a2 = new byte[13];
+        byte[] b = new byte[13];
+        ops.instantiateSpan(senderEi, receiverEi, psA).nextBytes(a1);
+        ops.instantiateSpan(senderEi, receiverEi, psA).nextBytes(a2);
+        ops.instantiateSpan(senderEi, receiverEi, psB).nextBytes(b);
+        assertArrayEquals(a1, a2);
+        assertFalse(java.util.Arrays.equals(a1, b));
     }
 }

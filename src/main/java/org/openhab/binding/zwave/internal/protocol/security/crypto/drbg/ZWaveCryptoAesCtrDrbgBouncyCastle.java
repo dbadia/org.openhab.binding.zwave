@@ -27,7 +27,7 @@ public class ZWaveCryptoAesCtrDrbgBouncyCastle implements ZWaveCryptoAesCtrDrbg 
 
     @Override
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(byte[] entropyInputBytes,
-            boolean makePredictionResistant) throws ZWaveCryptoException {
+            byte[] personalizationString, boolean makePredictionResistant) throws ZWaveCryptoException {
         final boolean useDerivationFunction = false;
         final int strength = 128;
         final int returnLength = 128;
@@ -116,5 +116,4 @@ public class ZWaveCryptoAesCtrDrbgBouncyCastle implements ZWaveCryptoAesCtrDrbg 
             };
         }
     }
-
 }

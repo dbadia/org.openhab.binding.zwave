@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 public class ZWaveCryptoAesCtrDrbgBouncyCastleBuilder implements ZWaveCryptoAesCtrDrbg {
     private static final Logger logger = LoggerFactory.getLogger(ZWaveCryptoAesCtrDrbgBouncyCastleBuilder.class);
 
+    @Override
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(byte[] entropyInputBytes,
             byte[] personalizationString, boolean makePredictionResistant) throws ZWaveCryptoException {
         final int keySizeInBits = 128;
@@ -94,16 +95,9 @@ public class ZWaveCryptoAesCtrDrbgBouncyCastleBuilder implements ZWaveCryptoAesC
     public static void main(String[] args) {
         try {
             new ZWaveCryptoAesCtrDrbgBouncyCastleBuilder()
-                    .buildAesCounterModeDeterministicRandomNumberGenerator(new byte[16], true);
+                    .buildAesCounterModeDeterministicRandomNumberGenerator(new byte[16], new byte[0], true);
         } catch (Exception e) {
             e.printStackTrace();
         }
-    }
-
-    @Override
-    public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(byte[] entrophyBytes,
-            boolean makePredictionResistant) throws ZWaveCryptoException {
-        // TODO Auto-generated method stub
-        return null;
     }
 }

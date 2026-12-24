@@ -391,18 +391,16 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                  */
                 byte[] newSenderEntropyInput = new byte[ENTROPHY_INPUT_SIZE];
                 getCryptoProvider().fillFromPrng(newSenderEntropyInput);
+                // Assumes the strongest key is in use when not using the temp key
+                ZWaveKeyType keyInUse = determineKeyTypeInUse();
                 SecureRandom newSpanGenerator;
                 try {
-                    newSpanGenerator = getCryptoProvider().instantiateSpan(newSenderEntropyInput, receiverEntropyInput);
+                    newSpanGenerator = getCryptoProvider().instantiateSpan(newSenderEntropyInput, receiverEntropyInput,
+                            personalizationStringFor(keyInUse));
                 } catch (ZWaveCryptoException e) {
                     logger.error("NODE {}: error instantiating SPAN, cannot build encapsulated command",
                             getNode().getNodeId(), e);
                     return;
-                }
-                ZWaveKeyType keyInUse = ZWaveKeyType.S2_TEMP;
-                if (tempAesCcmKey == null) {
-                    // Assume the strongest key is in use
-                    keyInUse = grantedKeysList.get(0);
                 }
                 spanStorage.updateGenerator(keyInUse, newSpanGenerator, Direction.OUTBOUND);
                 Map<ZWaveS2EncapsulationExtensionType, byte[]> extensionToDataTable = Collections
@@ -514,7 +512,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 // Sender’s Entropy Input just received.
                 // ii. Store the inner SPAN state in a SPAN table entry with the Sender as Peer NodeID.
                 SecureRandom inboundSpanGenerator = getCryptoProvider().instantiateSpan(senderEntrophyInput,
-                        lastREISentToNode);
+                        lastREISentToNode, personalizationStringFor(keyForDecryption));
                 spanStorage.updateGenerator(keyForDecryption, inboundSpanGenerator, Direction.INBOUND);
                 // Clear the REI since we used the data to build the SPAN
                 lastREISentToNode = null;
@@ -616,6 +614,21 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 .withExpectedResponseCommand(CommandClassSecurity2V1.SECURITY_2_NONCE_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
+    }
+
+    /**
+     * CC:009F.01.00.11.00F The SPAN CTR_DRBG is instantiated with TempPersonalizationString during inclusion and with
+     * the PersonalizationString derived from the permanent network key otherwise
+     */
+    @VisibleForTesting
+    byte[] personalizationStringFor(ZWaveKeyType keyType) throws ZWaveCryptoException {
+        if (keyType == ZWaveKeyType.S2_TEMP) {
+            if (tempPersonalizationString == null) {
+                throw new ZWaveCryptoException("TempPersonalizationString has not been derived");
+            }
+            return tempPersonalizationString;
+        }
+        return ZWaveCryptoOperations.deriveNetworkKeys(securityNetworkKeys.getKey(keyType)).personalizationString();
     }
 
     private ZWaveKeyType determineKeyTypeInUse() {
