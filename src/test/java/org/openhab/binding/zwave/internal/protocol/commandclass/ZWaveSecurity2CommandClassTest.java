@@ -14,7 +14,10 @@ package org.openhab.binding.zwave.internal.protocol.commandclass;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.security.SecureRandom;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.List;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -34,7 +37,9 @@ import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTes
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.NetworkKeyExpansion;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperationsFactory;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2EncapsulationExtensionType;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 
 public class ZWaveSecurity2CommandClassTest {
@@ -161,6 +166,103 @@ public class ZWaveSecurity2CommandClassTest {
         // byte[] response = securityRx.getSecurityMessageDecapsulation(request);
         //
         // assertTrue(Arrays.equals(payload, response));
+    }
+
+    private static final byte[] PRK = HEX.parseHex("6713a485315e7960f918714a4ec0541c");
+    private static final byte[] SEI = HEX.parseHex("00112233445566778899aabbccddeeff");
+    private static final byte[] REI = HEX.parseHex("ffeeddccbbaa99887766554433221100");
+    private static final byte[] PLAINTEXT = HEX.parseHex("9f0c");
+
+    /**
+     * Step 27 NETWORK_KEY_VERIFY: the node establishes a new SPAN and encrypts with the key that was just exchanged
+     */
+    @Test
+    public void testDecapsulateNetworkKeyVerifyWithExchangedKey() throws Exception {
+        ZWaveSecurity2CommandClass controllerSide = buildZWaveSecurity2CommandClass();
+        controllerSide.setNetworkKeys(CryptoInitTestHelper.keys);
+        controllerSide.deriveTempKeysFromPrk(PRK);
+        controllerSide.setIsPairing(true);
+        controllerSide.pairingKeyInUse = ZWaveKeyType.S2_AUTHENTICATED;
+        controllerSide.lastREISentToNode = REI.clone();
+
+        ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
+        deviceSide.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED));
+        deviceSide.spanStorage.establish(ZWaveKeyType.S2_AUTHENTICATED, instantiateSpan(ZWaveKeyType.S2_AUTHENTICATED));
+
+        byte[] first = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
+                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
+        assertArrayEquals(PLAINTEXT, controllerSide.decapsulateSecurityMessage(first));
+        assertTrue(controllerSide.spanStorage.isEstablishedFor(ZWaveKeyType.S2_AUTHENTICATED));
+
+        // The SPAN is shared, so the next message decrypts without a SPAN extension
+        byte[] second = deviceSide.securelyEncapsulateTransaction(PLAINTEXT, Collections.emptyMap());
+        assertArrayEquals(PLAINTEXT, controllerSide.decapsulateSecurityMessage(second));
+    }
+
+    @Test
+    public void testDecapsulateWithTempKeyDuringInclusion() throws Exception {
+        ZWaveSecurity2CommandClass controllerSide = buildZWaveSecurity2CommandClass();
+        controllerSide.setNetworkKeys(CryptoInitTestHelper.keys);
+        controllerSide.deriveTempKeysFromPrk(PRK);
+        controllerSide.setIsPairing(true);
+        controllerSide.pairingKeyInUse = ZWaveKeyType.S2_AUTHENTICATED;
+        controllerSide.lastREISentToNode = REI.clone();
+
+        ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
+        deviceSide.deriveTempKeysFromPrk(PRK);
+        deviceSide.spanStorage.establish(ZWaveKeyType.S2_TEMP, instantiateSpan(deviceSide, ZWaveKeyType.S2_TEMP));
+
+        byte[] encapsulated = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
+                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
+        assertArrayEquals(PLAINTEXT, controllerSide.decapsulateSecurityMessage(encapsulated));
+        assertTrue(controllerSide.spanStorage.isEstablishedFor(ZWaveKeyType.S2_TEMP));
+    }
+
+    @Test
+    public void testCompleteSecureInclusionDiscardsTempKeys() throws Exception {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        s2.deriveTempKeysFromPrk(PRK);
+        s2.setIsPairing(true);
+        s2.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED));
+        s2.pairingKeyInUse = ZWaveKeyType.S2_AUTHENTICATED;
+        assertEquals(List.of(ZWaveKeyType.S2_TEMP, ZWaveKeyType.S2_AUTHENTICATED), s2.candidateKeysForNewSpan());
+        s2.spanStorage.establish(ZWaveKeyType.S2_TEMP, new SecureRandom());
+        assertTrue(s2.isNonceAvailable());
+
+        s2.completeSecureInclusion();
+        assertNull(s2.tempAesCcmKey);
+        assertNull(s2.tempPersonalizationString);
+        assertFalse(s2.spanStorage.isEstablished());
+        // Permanent key is now used for outbound messages, so a new SPAN must be negotiated
+        assertFalse(s2.isNonceAvailable());
+        assertEquals(List.of(ZWaveKeyType.S2_AUTHENTICATED), s2.candidateKeysForNewSpan());
+        assertThrows(ZWaveCryptoException.class, () -> s2.ccmKeyFor(ZWaveKeyType.S2_TEMP));
+    }
+
+    private static SecureRandom instantiateSpan(ZWaveKeyType keyType) throws Exception {
+        return ZWaveCryptoOperationsFactory.getCryptoProvider().instantiateSpan(SEI, REI, ZWaveCryptoOperations
+                .deriveNetworkKeys(CryptoInitTestHelper.keys.getKey(keyType)).personalizationString());
+    }
+
+    private static SecureRandom instantiateSpan(ZWaveSecurity2CommandClass s2, ZWaveKeyType keyType) throws Exception {
+        return ZWaveCryptoOperationsFactory.getCryptoProvider().instantiateSpan(SEI, REI,
+                s2.personalizationStringFor(keyType));
+    }
+
+    /**
+     * Node and controller IDs are swapped relative to {@link #buildZWaveSecurity2CommandClass()} so the AAD matches
+     */
+    private static ZWaveSecurity2CommandClass buildDeviceSide() {
+        ZWaveNode node = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node.getNodeId()).thenReturn(0x02);
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x01);
+        Mockito.when(controller.getSecurityKeys()).thenReturn(CryptoInitTestHelper.keys);
+        ZWaveSecurity2CommandClass s2 = new ZWaveSecurity2CommandClass(node, controller,
+                Mockito.mock(ZWaveEndpoint.class));
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        return s2;
     }
 
     private static ZWaveSecurity2CommandClass buildZWaveSecurity2CommandClass() {

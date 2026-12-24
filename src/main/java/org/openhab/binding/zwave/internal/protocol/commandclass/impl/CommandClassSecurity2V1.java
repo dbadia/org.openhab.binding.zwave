@@ -12,6 +12,7 @@ import static org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
@@ -415,9 +416,10 @@ public class CommandClassSecurity2V1 {
                 hasPlaintextExtension, hasEncryptedExtension);
 
         // Parse the Extensions if they are present
-        ByteArrayOutputStream extensionBaos = new ByteArrayOutputStream();
+        int extensionsStart = msgOffset;
         while (hasPlaintextExtension) {
-            int length = payload[msgOffset++];
+            int extensionStart = msgOffset;
+            int length = payload[msgOffset++] & 0xFF;
             byte multiByte = payload[msgOffset++];
             bitSet = BitSet.valueOf(new byte[] { multiByte });
             boolean critical = bitSet.get(6);
@@ -480,8 +482,11 @@ public class CommandClassSecurity2V1 {
                         break;
                 }
             }
+            // The Length field includes the length and type bytes
+            msgOffset = extensionStart + length;
         }
-        responseTable.put("EXTENSION_BYTES", extensionBaos.toByteArray());
+        // CC:009F.01.00.11.00C the AAD includes the Length and Type fields of each extension
+        responseTable.put("EXTENSION_BYTES", Arrays.copyOfRange(payload, extensionsStart, msgOffset));
         int encryptedLength = payload.length - msgOffset;
         byte[] encryptedBytes = new byte[encryptedLength];
         System.arraycopy(payload, msgOffset, encryptedBytes, 0, encryptedLength);

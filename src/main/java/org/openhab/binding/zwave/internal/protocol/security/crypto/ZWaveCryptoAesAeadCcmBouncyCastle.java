@@ -29,6 +29,11 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
     private static final int AES_CCM_LENGTH_BITS = 2 * 8;
     /**
      * 3.6.4.4.1 CCM profile CC:009F.01.00.11.006
+     * The Authentication tag length MUST be 8 bytes (M = 8 bytes). L is implied by the 13 byte nonce (L = 15 - N)
+     */
+    private static final int AES_CCM_TAG_LENGTH_BITS = 8 * 8;
+    /**
+     * 3.6.4.4.1 CCM profile CC:009F.01.00.11.006
      * The Nonce length MUST be 13 bytes (N = 13 bytes)
      */
     private static final int AES_CCM_NONCE_LENGTH = 13;
@@ -51,7 +56,7 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
     @Override
     public int computeAesCcmOutputSize(int plaintextLength, byte[] nonce, byte[] additionalAuthenticationData) {
         // CCMParameters is deprecated
-        AEADParameters params = new AEADParameters(DUMMY_AES_KEY_PARAMETER, AES_CCM_LENGTH_BITS, DUMMY_NONCE,
+        AEADParameters params = new AEADParameters(DUMMY_AES_KEY_PARAMETER, AES_CCM_TAG_LENGTH_BITS, DUMMY_NONCE,
                 additionalAuthenticationData);
         // TODO: cache the output size?
         CCMBlockCipher cipher = new CCMBlockCipher(new AESEngine());
@@ -72,7 +77,7 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
                     "Nonce length must be " + AES_CCM_NONCE_LENGTH + " bytes per spec but found " + nonce.length);
         }
         // CCMParameters is deprecated
-        AEADParameters params = new AEADParameters(new KeyParameter(keyBytes), AES_CCM_LENGTH_BITS, nonce,
+        AEADParameters params = new AEADParameters(new KeyParameter(keyBytes), AES_CCM_TAG_LENGTH_BITS, nonce,
                 additionalAuthenticationData);
         CCMBlockCipher cipher = new CCMBlockCipher(new AESEngine());
         cipher.init(encrypt, params);
@@ -88,5 +93,4 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
             throw new ZWaveCryptoException("Error during AES CCM decryption: " + e.toString(), e);
         }
     }
-
 }

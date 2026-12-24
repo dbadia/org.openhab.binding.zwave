@@ -46,7 +46,6 @@ import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveProtocolViolationException;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSpanStorage;
-import org.openhab.binding.zwave.internal.protocol.security.ZWaveSpanStorage.Direction;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperationsFactory;
@@ -105,6 +104,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     };
 
     private static final int ENTROPHY_INPUT_SIZE = 16;
+    // CC:009F.01.00.11.006 The Nonce length MUST be 13 bytes
+    private static final int SPAN_NONCE_SIZE = 13;
 
     private static final long _60_SECONDS_MILLIS = TimeUnit.SECONDS.toMillis(60);
 
@@ -208,8 +209,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      * a. The Sender stores the Receiver’s Entropy Input in the SPAN table in the entry matching the the receiver’s
      * NodeID.
      */
+    @VisibleForTesting
     @XStreamOmitField
-    private byte[] lastREISentToNode = null;
+    byte[] lastREISentToNode = null;
 
     /**
      * Store a copy of the last message we encapsulated in case the node can't decrypt and we need to resend.
@@ -272,15 +274,17 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      * The encapsulation command has no key indicator, so we track the key being exchange so we know where to store the
      * new SPAN
      */
+    @VisibleForTesting
     @XStreamOmitField
-    private ZWaveKeyType pairingKeyInUse = ZWaveKeyType.S2_TEMP;
+    ZWaveKeyType pairingKeyInUse = ZWaveKeyType.S2_TEMP;
 
     /**
-     * Object where inbound and outbound SPANs are stored
+     * The SPAN shared by inbound and outbound messages for this node
      * XStreamOmitField since, when the controller was offline, many SPANs may have been used
      */
+    @VisibleForTesting
     @XStreamOmitField
-    private ZWaveSpanStorage spanStorage = new ZWaveSpanStorage();
+    ZWaveSpanStorage spanStorage = new ZWaveSpanStorage();
 
     /**
      * The spec says if decryption fails, we should reset the SPAN. This field is used to ensure we do so only once,
@@ -340,13 +344,11 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         }
         lastREISentToNode = new byte[ENTROPHY_INPUT_SIZE];
         getCryptoProvider().fillFromPrng(lastREISentToNode);
+        // The SPAN table entry now holds our REI, so the previous SPAN is no longer valid
+        spanStorage.invalidate();
 
         // CC:009F.01.01.11.004 A sending node MUST specify a unique sequence number starting from a random value. Each
         // message MUST carry an increment of the value carried in the previous outgoing message.
-        if (outgoingSequenceCounter == null) {
-            outgoingSequenceCounter = new AtomicInteger(INSECURE_RANDOM.nextInt(100 - 1) + 1);
-        }
-
         // Reply with the Nonce Report
         try {
             getController()
@@ -402,7 +404,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                             getNode().getNodeId(), e);
                     return;
                 }
-                spanStorage.updateGenerator(keyInUse, newSpanGenerator, Direction.OUTBOUND);
+                spanStorage.establish(keyInUse, newSpanGenerator);
                 Map<ZWaveS2EncapsulationExtensionType, byte[]> extensionToDataTable = Collections
                         .singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, newSenderEntropyInput);
                 byte[] encapsulated = securelyEncapsulateTransaction(lastMessageEncapsulated, extensionToDataTable);
@@ -449,7 +451,11 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         return baos.toByteArray();
     }
 
-    private byte getAndIncrementOutboundSequenceNumber() {
+    private synchronized byte getAndIncrementOutboundSequenceNumber() {
+        // CC:009F.01.01.11.004 start from a random value
+        if (outgoingSequenceCounter == null) {
+            outgoingSequenceCounter = new AtomicInteger(INSECURE_RANDOM.nextInt(100 - 1) + 1);
+        }
         return (byte) outgoingSequenceCounter.getAndIncrement();
     }
 
@@ -478,84 +484,80 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
         byte[] aad = null;
 
-        ZWaveKeyType keyForDecryption = pairingKeyInUse;
-        if (performingSecureInclusion.get() == false) {
-            /*
-             * There is no identifier in the payload to state which key was used for encryption. If the node was granted
-             * multiple keys, how do we know which key to use for decryption? Assume most secure key?
-             */
-            keyForDecryption = grantedKeysList.get(0);
-        }
         try {
-            if (senderEntrophyInput != null) {
-                // @formatter:off
-                /*
-                 * CC:009F.01.00.11.01F
-                 * If a SPAN Extension is present, the Receiver MUST:
-                 *      (continued below)
-                 *      i. Instantiate a new SPAN Generator using the Receiver’s Entropy Input stored locally and the Sender’s Entropy Input just received.
-                 *      ii. Store the inner SPAN state in a SPAN table entry with the Sender as Peer NodeID.
-                 *      iii. Generate a SPAN by running the NextNonce function on the newly instantiated inner SPAN state.
-                 *      iv. Attempt authentication with the SPAN.
-                 *      v. If the authentication succeeds, skip to step 5.
-                 *      vi. If the authentication fails, the Receiver MUST go to step 2
-                 */
-                // @formatter:on
-                if (lastREISentToNode == null) {
-                    logger.error(
-                            "NODE {}: S2 decapsulation error, message dropped: node sent SEI but lastNonceGenerated is null",
-                            getNode().getNodeId());
-                    // TODO: stop pairing
-                    return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
-                }
-                // i. Instantiate a new SPAN Generator using the Receiver’s Entropy Input stored locally and the
-                // Sender’s Entropy Input just received.
-                // ii. Store the inner SPAN state in a SPAN table entry with the Sender as Peer NodeID.
-                SecureRandom inboundSpanGenerator = getCryptoProvider().instantiateSpan(senderEntrophyInput,
-                        lastREISentToNode, personalizationStringFor(keyForDecryption));
-                spanStorage.updateGenerator(keyForDecryption, inboundSpanGenerator, Direction.INBOUND);
-                // Clear the REI since we used the data to build the SPAN
-                lastREISentToNode = null;
-            }
             // Decrypt the ciphertext using AES CCM
             int destinationTag = controllerNodeId; // Singlecast frame is all we support, so the Receiver NodeID which
                                                    // is that of the controller
             int messageLength = payloadBuffer.length;
             aad = generateCcmAeadData(getNode().getNodeId(), destinationTag, (short) messageLength, sequenceNumber,
                     hasExtension, hasEncryptedExtension, nonEncryptedExtensionBytes);
-
-        } catch (ZWaveCryptoException | IOException e) {
-            if (performingSecureInclusion.get()) {
-                // Don't send nonce report during secure inclusion since we just created the SPAN
-                continueSecureInclusion.set(false); // TODO: anything else?
-                logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=SPAN_BUILD_FAILED", getNode().getNodeId());
-                // fail silently since this is not in Table 11, Security 2 bootstrapping
-                return null;
-            } else {
-                logger.error(
-                        "NODE {}: Error decapsulating security message with COMMAND_CLASS_SECURITY_2: error building SPAN from SEI",
-                        getNode().getNodeId(), e);
-                return null;
-            }
+        } catch (IOException e) {
+            logger.error(
+                    "NODE {}: Error decapsulating security message with COMMAND_CLASS_SECURITY_2: error building AAD",
+                    getNode().getNodeId(), e);
+            return null;
         }
 
-        /*
-         * Attempt to decrypt the message with the current nonce. If that fails, try other nonces
-         *
-         * CC:009F.01.00.12.003 If the Receiver is unable to authenticate the singlecast message with the current
-         * SPAN, the Receiver SHOULD try decrypting the message with one or more of the following SPAN values,
-         * stopping when decryption is successful or the maximum number of iterations is reached. The maximum number
-         * of iterations performed by a receiving node MUST be in the range 1..5.
-         */
-
-        for (int i = 0; i < 5; i++) {
-            try {
-                byte[] nonce = spanStorage.getNextIv(Direction.INBOUND, keyForDecryption);
-                return getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption), nonce, aad);
-            } catch (ZWaveCryptoException e) {
-                logger.debug(
-                        "NODE: {} decryption attempt with key {} and nonce #{} failed because of {}, trying next nonce",
-                        getNode().getNodeId(), keyForDecryption, i, e.getMessage());
+        if (senderEntrophyInput != null) {
+            // @formatter:off
+            /*
+             * CC:009F.01.00.11.01F
+             * If a SPAN Extension is present, the Receiver MUST:
+             *      i. Instantiate a new SPAN Generator using the Receiver’s Entropy Input stored locally and the Sender’s Entropy Input just received.
+             *      ii. Store the inner SPAN state in a SPAN table entry with the Sender as Peer NodeID.
+             *      iii. Generate a SPAN by running the NextNonce function on the newly instantiated inner SPAN state.
+             *      iv. Attempt authentication with the SPAN.
+             *      v. If the authentication succeeds, skip to step 5.
+             *      vi. If the authentication fails, the Receiver MUST go to step 2
+             */
+            // @formatter:on
+            if (lastREISentToNode == null) {
+                logger.error(
+                        "NODE {}: S2 decapsulation error, message dropped: node sent SEI but lastNonceGenerated is null",
+                        getNode().getNodeId());
+                // TODO: stop pairing
+                return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
+            }
+            /*
+             * The encapsulation command does not identify the key, so try each key the node may be using. During
+             * inclusion that is the temporary key or the key currently being exchanged (NETWORK_KEY_VERIFY)
+             */
+            for (ZWaveKeyType candidateKey : candidateKeysForNewSpan()) {
+                try {
+                    SecureRandom inboundSpanGenerator = getCryptoProvider().instantiateSpan(senderEntrophyInput,
+                            lastREISentToNode, personalizationStringFor(candidateKey));
+                    byte[] nonce = new byte[SPAN_NONCE_SIZE];
+                    inboundSpanGenerator.nextBytes(nonce);
+                    byte[] plaintext = getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(candidateKey),
+                            nonce, aad);
+                    spanStorage.establish(candidateKey, inboundSpanGenerator);
+                    // Clear the REI since we used the data to build the SPAN
+                    lastREISentToNode = null;
+                    return plaintext;
+                } catch (ZWaveCryptoException e) {
+                    logger.debug("NODE: {} decryption of new SPAN with key {} failed because of {}",
+                            getNode().getNodeId(), candidateKey, e.getMessage());
+                }
+            }
+        } else if (spanStorage.isEstablished()) {
+            /*
+             * Attempt to decrypt the message with the current nonce. If that fails, try other nonces
+             *
+             * CC:009F.01.00.12.003 If the Receiver is unable to authenticate the singlecast message with the current
+             * SPAN, the Receiver SHOULD try decrypting the message with one or more of the following SPAN values,
+             * stopping when decryption is successful or the maximum number of iterations is reached. The maximum
+             * number of iterations performed by a receiving node MUST be in the range 1..5.
+             */
+            ZWaveKeyType keyForDecryption = spanStorage.getKeyType();
+            for (int i = 0; i < 5; i++) {
+                try {
+                    byte[] nonce = spanStorage.getNextIv();
+                    return getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption), nonce, aad);
+                } catch (ZWaveCryptoException e) {
+                    logger.debug(
+                            "NODE: {} decryption attempt with key {} and nonce #{} failed because of {}, trying next nonce",
+                            getNode().getNodeId(), keyForDecryption, i, e.getMessage());
+                }
             }
         }
 
@@ -568,8 +570,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 .currentTimeMillis()) {
             // If decryption fails, send the Nonce report once, but only once. The spec isn't clear on this, but if the
             // first reset doesn't work, chances are others won't either
-            logger.error("NODE: {} decryption with key {} failed multiple times and after SPAN reset.  Giving up",
-                    getNode().getNodeId(), keyForDecryption);
+            logger.error("NODE: {} decryption failed multiple times and after SPAN reset.  Giving up",
+                    getNode().getNodeId());
             return null;
         }
         /*
@@ -578,6 +580,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
          * the Receiver MUST invalidate the SPAN table entry for the Sender NodeID.
          */
         logger.debug("NODE: {} resetting SPAN after decryption failure, sending NonceReport", getNode().getNodeId());
+        spanStorage.invalidate();
         buildAndSendNonceReport(PreAgreedNonceType.SPAN);
         timestampOfLastSentNonceReportDueToDecryptFailureMillis = System.currentTimeMillis();
         return null;
@@ -600,7 +603,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
     @Override
     public boolean isNonceAvailable() {
-        return spanStorage.doesGeneratorExist(Direction.OUTBOUND, determineKeyTypeInUse());
+        return spanStorage.isEstablishedFor(determineKeyTypeInUse());
     }
 
     @Override
@@ -642,6 +645,37 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         return ZWaveCryptoOperations.deriveNetworkKeys(securityNetworkKeys.getKey(keyType)).keyCcm();
     }
 
+    /**
+     * Keys to try, in order, when the node establishes a new SPAN
+     */
+    @VisibleForTesting
+    List<ZWaveKeyType> candidateKeysForNewSpan() {
+        List<ZWaveKeyType> candidates = new ArrayList<>();
+        if (performingSecureInclusion.get()) {
+            if (tempAesCcmKey != null) {
+                candidates.add(ZWaveKeyType.S2_TEMP);
+            }
+            if (pairingKeyInUse != ZWaveKeyType.S2_TEMP) {
+                candidates.add(pairingKeyInUse);
+            }
+        } else if (grantedKeysList != null) {
+            candidates.addAll(grantedKeysList);
+        }
+        return candidates;
+    }
+
+    /**
+     * Discard the temporary keys once bootstrapping has completed so the permanent keys are used from then on
+     */
+    public void completeSecureInclusion() {
+        tempAesCcmKey = null;
+        tempPersonalizationString = null;
+        pairingKeyInUse = ZWaveKeyType.S2_TEMP;
+        // The SPAN is bound to the temporary key, a new one is needed for the permanent key
+        spanStorage.invalidate();
+        performingSecureInclusion.set(false);
+    }
+
     private ZWaveKeyType determineKeyTypeInUse() {
         ZWaveKeyType keyTypeInUse = ZWaveKeyType.S2_TEMP;
         if (tempAesCcmKey == null) {
@@ -650,7 +684,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         return keyTypeInUse;
     }
 
-    private byte[] securelyEncapsulateTransaction(byte[] payload,
+    @VisibleForTesting
+    byte[] securelyEncapsulateTransaction(byte[] payload,
             Map<ZWaveS2EncapsulationExtensionType, byte[]> extensionToDataTable) {
         logger.debug("Creating command message SECURITY_2_MESSAGE_ENCAPSULATION version 1");
 
@@ -663,11 +698,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         /*
          * Before we start gathering data to encrypt, make sure we have a SPAN
          */
-        ZWaveKeyType keyTypeInUse = ZWaveKeyType.S2_TEMP;
-        if (tempAesCcmKey == null) {
-            keyTypeInUse = grantedKeysList.get(0);
-        }
-        if (spanStorage.doesGeneratorExist(Direction.OUTBOUND, keyTypeInUse) == false) {
+        ZWaveKeyType keyTypeInUse = determineKeyTypeInUse();
+        if (spanStorage.isEstablishedFor(keyTypeInUse) == false) {
             // ZWaveTransactionManager checked this before invoking this method, fail
             logger.error("NODE {}: SPAN outbound generator does not exist, abort S2 message security encap",
                     getNode().getNodeId());
@@ -707,7 +739,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             dataToEncrypt.write(buildExtensionBuffer(encryptedExtensionList, extensionToDataTable));
             dataToEncrypt.write(payload);
 
-            byte[] iv = spanStorage.getNextIv(Direction.OUTBOUND, keyTypeInUse);
+            byte[] iv = spanStorage.getNextIv();
             /*
              * Build the AAD - note that unlike typical AEAD crypto structures, the AAD is NOT included in the structure
              * for ZWave.
@@ -1108,10 +1140,6 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         }
         logger.debug("NODE {}: SECURITY_2_INC State=NETWORK_KEY_VERIFY_RECEIVED", getNode().getNodeId());
         // There is no payload for this command, successful decapsulation indicates success
-
-        // Only NETWORK_KEY_VERIFY uses the newly exchanged key, the remaining KEX commands (NETWORK_KEY_GET,
-        // TRANSFER_END) are encrypted with the temporary key
-        this.pairingKeyInUse = ZWaveKeyType.S2_TEMP;
 
         /*
          * Step 29. A->B : Security 2 Transfer End: If Node A is able to decrypt and verify the Key Verify command, it

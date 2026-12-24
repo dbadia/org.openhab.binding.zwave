@@ -319,9 +319,11 @@ public class ZWaveNodeInitStageAdvancer {
             }
 
             logger.debug("NODE {}: Node Init response ({}) {}", node.getNodeId(), retryCount, response.getState());
-            // The controller may report no ACK received on a listening but inactive node before the binding timer sends an abort
+            // The controller may report no ACK received on a listening but inactive node before the binding timer sends
+            // an abort
             // This handles both cases.
-            if (response != null && (response.getState() == State.COMPLETE || response.getState() == State.TIMEOUT_WAITING_FOR_RESPONSE)) {
+            if (response != null && (response.getState() == State.COMPLETE
+                    || response.getState() == State.TIMEOUT_WAITING_FOR_RESPONSE)) {
                 break;
             }
 
@@ -516,7 +518,6 @@ public class ZWaveNodeInitStageAdvancer {
             logger.debug("NODE {}: SECURE command classes not supported", node.getNodeId());
             return;
         }
-
     }
 
     /**
@@ -1055,6 +1056,7 @@ public class ZWaveNodeInitStageAdvancer {
                     node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
                     return;
                 }
+                security2CommandClass.completeSecureInclusion();
 
                 controller.notifyEventListeners(
                         new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeComplete, node.getNodeId()));
