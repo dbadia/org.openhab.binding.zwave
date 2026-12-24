@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.HexFormat;
 
+import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.Disabled;
@@ -70,6 +71,24 @@ public class ZWaveSecurity2CommandClassTest {
         assertEquals("017070bc421f47fe8c0315bfab605d70", HEX.formatHex(ret.keyMpan().getEncoded()));
         assertEquals("8bece5005a4cdcfa855d597b2590eeb38b35b2e7a90d55ca8c8a2507d4a182ff",
                 HEX.formatHex(ret.personalizationString()));
+    }
+
+    @Test
+    public void testCcmKeyFor() throws Exception {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        assertThrows(ZWaveCryptoException.class, () -> s2.ccmKeyFor(ZWaveKeyType.S2_TEMP));
+
+        s2.deriveTempKeysFromPrk(HEX.parseHex("6713a485315e7960f918714a4ec0541c"));
+        assertEquals("1b040fb9c43fe8cd3f8307e2364e9d05",
+                HEX.formatHex(s2.ccmKeyFor(ZWaveKeyType.S2_TEMP).getEncoded()));
+
+        // Permanent keys use the derived KeyCCM, not the network key itself
+        SecretKey networkKey = CryptoInitTestHelper.keys.getKey(ZWaveKeyType.S2_AUTHENTICATED);
+        byte[] expected = ZWaveCryptoOperations.deriveNetworkKeys(networkKey).keyCcm().getEncoded();
+        byte[] actual = s2.ccmKeyFor(ZWaveKeyType.S2_AUTHENTICATED).getEncoded();
+        assertArrayEquals(expected, actual);
+        assertFalse(java.util.Arrays.equals(networkKey.getEncoded(), actual));
     }
 
     @Test

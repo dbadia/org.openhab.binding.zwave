@@ -551,11 +551,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         for (int i = 0; i < 5; i++) {
             try {
                 byte[] nonce = spanStorage.getNextIv(Direction.INBOUND, keyForDecryption);
-                if (tempAesCcmKey == null) { // tempAesCcmKey will be null when permanent keys are in use
-                    return getCryptoProvider().decryptWithAesCcm(cipherBytes, keyForDecryption, nonce, aad);
-                } else {
-                    return getCryptoProvider().decryptWithAesCcm(cipherBytes, tempAesCcmKey, nonce, aad);
-                }
+                return getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption), nonce, aad);
             } catch (ZWaveCryptoException e) {
                 logger.debug(
                         "NODE: {} decryption attempt with key {} and nonce #{} failed because of {}, trying next nonce",
@@ -629,6 +625,21 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return tempPersonalizationString;
         }
         return ZWaveCryptoOperations.deriveNetworkKeys(securityNetworkKeys.getKey(keyType)).personalizationString();
+    }
+
+    /**
+     * TempKeyCCM during inclusion, otherwise the KeyCCM derived from the permanent network key per
+     * CC:009F.01.00.11.090
+     */
+    @VisibleForTesting
+    SecretKey ccmKeyFor(ZWaveKeyType keyType) throws ZWaveCryptoException {
+        if (keyType == ZWaveKeyType.S2_TEMP) {
+            if (tempAesCcmKey == null) {
+                throw new ZWaveCryptoException("TempKeyCCM has not been derived");
+            }
+            return tempAesCcmKey;
+        }
+        return ZWaveCryptoOperations.deriveNetworkKeys(securityNetworkKeys.getKey(keyType)).keyCcm();
     }
 
     private ZWaveKeyType determineKeyTypeInUse() {
@@ -713,12 +724,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             byte[] aad = tempAad;
             System.arraycopy(messageLengthBuffer, 0, aad, 6, 2);
 
-            // tempAesCcmKey will be null when permanent keys are in use
-            // TODO: DB where to use tempPersonaliztion?
-            SecretKey encryptionKey = tempAesCcmKey;
-            if (encryptionKey == null) {
-                encryptionKey = securityNetworkKeys.getKey(keyTypeInUse);
-            }
+            SecretKey encryptionKey = ccmKeyFor(keyTypeInUse);
             byte[] cipherBytes = getCryptoProvider().encryptWithAesCcm(dataToEncrypt.toByteArray(), encryptionKey, iv,
                     aad);
             outputData.write(cipherBytes);
@@ -1102,6 +1108,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         }
         logger.debug("NODE {}: SECURITY_2_INC State=NETWORK_KEY_VERIFY_RECEIVED", getNode().getNodeId());
         // There is no payload for this command, successful decapsulation indicates success
+
+        // Only NETWORK_KEY_VERIFY uses the newly exchanged key, the remaining KEX commands (NETWORK_KEY_GET,
+        // TRANSFER_END) are encrypted with the temporary key
+        this.pairingKeyInUse = ZWaveKeyType.S2_TEMP;
 
         /*
          * Step 29. A->B : Security 2 Transfer End: If Node A is able to decrypt and verify the Key Verify command, it

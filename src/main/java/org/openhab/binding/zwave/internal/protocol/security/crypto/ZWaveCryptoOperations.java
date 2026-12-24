@@ -139,7 +139,7 @@ public class ZWaveCryptoOperations {
 
     public byte[] decryptWithAesCcm(byte[] cipherBytes, ZWaveKeyType keyType, byte[] nonce,
             byte[] additionalAuthenticationData) throws ZWaveCryptoException {
-        SecretKey key = networkSecurityKeys.getKey(keyType);
+        SecretKey key = deriveNetworkKeys(networkSecurityKeys.getKey(keyType)).keyCcm();
         return cryptWithAesCcm(false, cipherBytes, key, keyType.toString(), nonce, additionalAuthenticationData);
     }
 
@@ -150,7 +150,7 @@ public class ZWaveCryptoOperations {
 
     public byte[] encryptWithAesCcm(byte[] plaintextBytes, ZWaveKeyType keyType, byte[] nonce,
             byte[] additionalAuthenticationData) throws ZWaveCryptoException {
-        SecretKey key = networkSecurityKeys.getKey(keyType);
+        SecretKey key = deriveNetworkKeys(networkSecurityKeys.getKey(keyType)).keyCcm();
         return cryptWithAesCcm(true, plaintextBytes, key, keyType.toString(), nonce, additionalAuthenticationData);
     }
 
