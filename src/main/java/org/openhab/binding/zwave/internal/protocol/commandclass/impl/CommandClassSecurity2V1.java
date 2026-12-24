@@ -69,8 +69,8 @@ public class CommandClassSecurity2V1 {
 
     private final static Map<Class<? extends Enum>, Map<Integer, ZWaveS2BitmaskEnumType>> ENUM_LOOKUP_CACHE_TABLE = new ConcurrentHashMap<>();
 
-    public static byte[] buildKexGet() {
-        logger.debug("Creating command message KEX_GET version 1");
+    public static byte[] buildKexGet(int nodeId) {
+        logger.debug("NODE {}: Creating command message KEX_GET version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -79,14 +79,15 @@ public class CommandClassSecurity2V1 {
         return outputData.toByteArray();
     }
 
-    public static byte[] buildKexSet(ZWaveKexData kexSetData) {
+    public static byte[] buildKexSet(int nodeId, ZWaveKexData kexSetData) {
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
         outputData.write(KEX_SET);
 
         // Echo[0] - CC:009F.01.06.11.00D The including node MUST set this flag to ‘0’.
         boolean echoFlag = false;
-        logger.debug("SECURITY_2_INC >> KEX_SET echoFlag={} kexSetData={}", echoFlag, kexSetData.toString());
+        logger.debug("NODE {}: SECURITY_2_INC >> KEX_SET echoFlag={} kexSetData={}", nodeId, echoFlag,
+                kexSetData.toString());
         writeKexData(outputData, echoFlag, kexSetData);
         return outputData.toByteArray();
     }
@@ -118,8 +119,8 @@ public class CommandClassSecurity2V1 {
         writeBitmask(buildBitmask(kexData.getKeyTypeList()), outputData);
     }
 
-    public static byte[] buildNetworkKeyReport(ZWaveKeyType keyType, byte[] keybytes) throws IOException {
-        logger.debug("Creating command message SECURITY_2_NETWORK_KEY_REPORT version 1");
+    public static byte[] buildNetworkKeyReport(int nodeId, ZWaveKeyType keyType, byte[] keybytes) throws IOException {
+        logger.debug("NODE {}: Creating command message SECURITY_2_NETWORK_KEY_REPORT version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -131,23 +132,25 @@ public class CommandClassSecurity2V1 {
 
         // Network key (16 bytes)
         if (keybytes.length != 16) {
-            logger.warn("Invalid key size for network key of {}, please report this error", keybytes.length);
+            logger.warn("NODE {}: Invalid key size for network key of {}, please report this error", nodeId,
+                    keybytes.length);
             throw new IllegalStateException("Invalid key size for network key " + keybytes.length); // TODO: DB delete
         }
         outputData.write(keybytes);
-        logger.debug("SECURITY_2_INC >> NETWORK_KEY_REPORT keyType={} keybytes.len={} {}", keyType, keybytes.length);
+        logger.debug("NODE {}: SECURITY_2_INC >> NETWORK_KEY_REPORT keyType={} keybytes.len={}", nodeId, keyType,
+                keybytes.length);
         return outputData.toByteArray();
     }
 
-    public static Map<String, Object> handleSecurity2KexGet(byte[] payload) {
-        logger.trace("Parsing SECURITY_2_KEX_GET");
+    public static Map<String, Object> handleSecurity2KexGet(int nodeId, byte[] payload) {
+        logger.trace("NODE {}: Parsing SECURITY_2_KEX_GET", nodeId);
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         // Parse 'Requested Key' (1 byte)
         List<ZWaveKeyType> requestedKeysList = parseBitMask(payload[5], ZWaveKeyType.class, ZWaveKeyType.class);
         responseTable.put("REQUESTED_KEYS", requestedKeysList);
 
-        logger.debug("SECURITY_2_INC << KEX_GET requestedKeysList={}", requestedKeysList);
+        logger.debug("NODE {}: SECURITY_2_INC << KEX_GET requestedKeysList={}", nodeId, requestedKeysList);
         // Return the map of processed response data;
         return responseTable;
     }
@@ -155,13 +158,13 @@ public class CommandClassSecurity2V1 {
     /**
      * The fields for KEX_SET and KEX_REPORT are the same, so we use one method to parse both
      */
-    public static Map<String, Object> parseSecurity2KexReportOrKexSet(byte[] payload, boolean isReport) {
+    public static Map<String, Object> parseSecurity2KexReportOrKexSet(int nodeId, byte[] payload, boolean isReport) {
         String type = "";
         if (isReport) {
-            logger.trace("Parsing SECURITY_2_KEX_REPORT");
+            logger.trace("NODE {}: Parsing SECURITY_2_KEX_REPORT", nodeId);
             type = "KEX_REPORT";
         } else {
-            logger.trace("Parsing SECURITY_2_KEX_SET");
+            logger.trace("NODE {}: Parsing SECURITY_2_KEX_SET", nodeId);
             type = "KEX_SET";
         }
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
@@ -189,16 +192,17 @@ public class CommandClassSecurity2V1 {
         responseTable.put("REQUESTED_KEYS", requestedKeysList);
 
         logger.debug(
-                "SECURITY_2_INC << {} echo={} csa={}, supportedkexSchemes={} supportedEcdhProfiles={} requestedKeys={}",
-                type, responseTable.get("ECHO"), responseTable.get("CLIENT_SIDE_AUTHENTICATION"),
+                "NODE {}: SECURITY_2_INC << {} echo={} csa={}, supportedkexSchemes={} supportedEcdhProfiles={} requestedKeys={}",
+                nodeId, type, responseTable.get("ECHO"), responseTable.get("CLIENT_SIDE_AUTHENTICATION"),
                 supportedKexSchemesList, supportedECDHProfilesList, requestedKeysList);
 
         // Return the map of processed response data;
         return responseTable;
     }
 
-    public static Map<String, Object> parsePublicKeyReport(byte[] payload) {
-        logger.trace("Parsing PUBLIC_KEY_REPORT: {}", SerialMessage.bb2hex(payload)); // TODO: DB trace of remove
+    public static Map<String, Object> parsePublicKeyReport(int nodeId, byte[] payload) {
+        logger.trace("NODE {}: Parsing PUBLIC_KEY_REPORT: {}", nodeId, SerialMessage.bb2hex(payload)); // TODO: DB trace
+                                                                                                       // of remove
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         // Parse 'Including node'
@@ -208,13 +212,13 @@ public class CommandClassSecurity2V1 {
         // ECDH Public key, follows the command class, command and flags bytes
         byte[] publicKeyBytes = Arrays.copyOfRange(payload, 3, payload.length);
         responseTable.put("NODE_PUBLIC_KEY_BYTES", publicKeyBytes);
-        logger.debug("SECURITY_2_INC << PUBLIC_KEY_REPORT includingNode={} deviceEcdhPublicKeyBytesLength={}",
-                bitSet.get(0), publicKeyBytes.length);
+        logger.debug("NODE {}: SECURITY_2_INC << PUBLIC_KEY_REPORT includingNode={} deviceEcdhPublicKeyBytesLength={}",
+                nodeId, bitSet.get(0), publicKeyBytes.length);
         return responseTable;
     }
 
-    public static byte[] buildPublicKeyReport(byte[] ourPublicKeyBytes) throws IOException {
-        logger.trace("Creating command message PUBLIC_KEY_REPORT version 1");
+    public static byte[] buildPublicKeyReport(int nodeId, byte[] ourPublicKeyBytes) throws IOException {
+        logger.trace("NODE {}: Creating command message PUBLIC_KEY_REPORT version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -226,36 +230,36 @@ public class CommandClassSecurity2V1 {
         writeBitmask(bitmask, outputData);
 
         outputData.write(ourPublicKeyBytes);
-        logger.debug("SECURITY_2_INC >> PUBLIC_KEY_REPORT includingNode={} ourPublicKeyBytesLength={}", bitmask.get(0),
-                ourPublicKeyBytes.length);
+        logger.debug("NODE {}: SECURITY_2_INC >> PUBLIC_KEY_REPORT includingNode={} ourPublicKeyBytesLength={}", nodeId,
+                bitmask.get(0), ourPublicKeyBytes.length);
 
         return outputData.toByteArray();
     }
 
-    public static byte[] buildNonceGet() {
-        logger.trace("Creating command message NONCE_GET version 1");
+    public static byte[] buildNonceGet(int nodeId) {
+        logger.trace("NODE {}: Creating command message NONCE_GET version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
         outputData.write(SECURITY_2_NONCE_GET);
 
-        logger.debug("SECURITY_2_INC >> NONCE_GET");
+        logger.debug("NODE {}: SECURITY_2_INC >> NONCE_GET", nodeId);
         return outputData.toByteArray();
     }
 
-    public static Map<String, Object> parseNonceGet(byte[] payload) {
-        logger.trace("Parsing NONCE_GET {}", SerialMessage.bb2hex(payload));
+    public static Map<String, Object> parseNonceGet(int nodeId, byte[] payload) {
+        logger.trace("NODE {}: Parsing NONCE_GET {}", nodeId, SerialMessage.bb2hex(payload));
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         int sequenceNumber = payload[2] & 0xFF;
         responseTable.put("SEQUENCE_NUMBER", sequenceNumber);
-        logger.debug("SECURITY_2_INC << NONCE_GET sequenceNumber={} deviceEcdhPublicKeyBytesLength={}", sequenceNumber);
+        logger.debug("NODE {}: SECURITY_2_INC << NONCE_GET sequenceNumber={}", nodeId, sequenceNumber);
         return responseTable;
     }
 
-    public static byte[] buildNonceReport(int sequenceNumber, boolean spanOutOfSync, boolean mpanOutOfSync,
+    public static byte[] buildNonceReport(int nodeId, int sequenceNumber, boolean spanOutOfSync, boolean mpanOutOfSync,
             byte[] reiBytes) throws IOException {
-        logger.trace("Creating command message SECURITY_2_COMMANDS_NONCE_REPORT version 1");
+        logger.trace("NODE {}: Creating command message SECURITY_2_COMMANDS_NONCE_REPORT version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -275,7 +279,7 @@ public class CommandClassSecurity2V1 {
         writeBitmask(bitmask, outputData);
 
         if (reiBytes != null && reiBytes.length != 16) {
-            logger.warn("REI had invalid size of " + reiBytes.length + ", please report this error");
+            logger.warn("NODE {}: REI had invalid size of {}, please report this error", nodeId, reiBytes.length);
         }
         boolean reiWritten = false;
         // CC:009F.01.02.11.00F
@@ -285,16 +289,16 @@ public class CommandClassSecurity2V1 {
             outputData.write(reiBytes);
             reiWritten = true;
         } else if (reiBytes != null) {
-            logger.debug("buildNonceReport was passed SOS false but with an REI.  REI not sent");
+            logger.debug("NODE {}: buildNonceReport was passed SOS false but with an REI.  REI not sent", nodeId);
         }
         logger.debug(
-                "SECURITY_2_INC >> NONCE_REPORT sequenceNumber={}, spanOutOfSync={}  mpanOutOfSync={} includesRei={}",
-                sequenceNumber, bitmask.get(0), bitmask.get(1), reiWritten);
+                "NODE {}: SECURITY_2_INC >> NONCE_REPORT sequenceNumber={}, spanOutOfSync={}  mpanOutOfSync={} includesRei={}",
+                nodeId, sequenceNumber, bitmask.get(0), bitmask.get(1), reiWritten);
         return outputData.toByteArray();
     }
 
-    public static Map<String, Object> parseNonceReport(byte[] payload) {
-        logger.trace("Parsing NONCE_REPORT {}", SerialMessage.bb2hex(payload));
+    public static Map<String, Object> parseNonceReport(int nodeId, byte[] payload) {
+        logger.trace("NODE {}: Parsing NONCE_REPORT {}", nodeId, SerialMessage.bb2hex(payload));
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         int index = 2;
@@ -312,8 +316,9 @@ public class CommandClassSecurity2V1 {
             responseTable.put("NONCE", nonce);
         }
         logger.debug(
-                "SECURITY_2_INC << NONCE_REPORT sequenceNumber={} spanOutOfSync={} mpanOutOfSync={} includesNonce={}",
-                sequenceNumber, responseTable.get("SOS"), responseTable.get("MOS"), responseTable.containsKey("NONCE"));
+                "NODE {}: SECURITY_2_INC << NONCE_REPORT sequenceNumber={} spanOutOfSync={} mpanOutOfSync={} includesNonce={}",
+                nodeId, sequenceNumber, responseTable.get("SOS"), responseTable.get("MOS"),
+                responseTable.containsKey("NONCE"));
         return responseTable;
     }
 
@@ -321,8 +326,8 @@ public class CommandClassSecurity2V1 {
      * Step 18. A->B : KEX Report (echo) : The KEX Report Command received from Node B in step 3 is confirmed via the
      * temporary secure channel.
      */
-    public static byte[] buildKexReport(ZWaveKexData kexReportDataFromNode) {
-        logger.trace("Creating command message KEX_REPORT version 1");
+    public static byte[] buildKexReport(int nodeId, ZWaveKexData kexReportDataFromNode) {
+        logger.trace("NODE {}: Creating command message KEX_REPORT version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -331,7 +336,8 @@ public class CommandClassSecurity2V1 {
         boolean echoFlag = true;
         writeKexData(outputData, echoFlag, kexReportDataFromNode);
 
-        logger.debug("SECURITY_2_INC >> KEX_REPORT echoFlag={}, kexReportData={}", echoFlag, kexReportDataFromNode);
+        logger.debug("NODE {}: SECURITY_2_INC >> KEX_REPORT echoFlag={}, kexReportData={}", nodeId, echoFlag,
+                kexReportDataFromNode);
         return outputData.toByteArray();
     }
 
@@ -340,8 +346,8 @@ public class CommandClassSecurity2V1 {
      *
      * @param CC:009F.01.07.11.002 KEX Fail Type (1 byte) This field MUST advertise one of the types defined in Table 16
      */
-    public static byte[] buildFail(ZWaveS2FailType failType) {
-        logger.debug("Creating command message SECURITY_2_COMMANDS_FAIL version 1");
+    public static byte[] buildFail(int nodeId, ZWaveS2FailType failType) {
+        logger.debug("NODE {}: Creating command message SECURITY_2_COMMANDS_FAIL version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -355,8 +361,8 @@ public class CommandClassSecurity2V1 {
      * Step 29. A->B : Security 2 Transfer End: If Node A is able to decrypt and verify the Key Verify command, it MUST
      * respond with Security 2 Transfer End with the field “Key verified” set to ‘1’. See CC:009F.01.00.11.06B
      */
-    public static byte[] buildTransferEnd(boolean keyVerifiedFlag) {
-        logger.trace("Creating command message SECURITY_2_TRANSFER_END version 1");
+    public static byte[] buildTransferEnd(int nodeId, boolean keyVerifiedFlag) {
+        logger.trace("NODE {}: Creating command message SECURITY_2_TRANSFER_END version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
@@ -377,12 +383,12 @@ public class CommandClassSecurity2V1 {
         // This field MUST be set to 0 by a sending node and MUST be ignored by a receiving node. CC:009F.01.0C.11.003
         writeBitmask(bitmask, outputData);
 
-        logger.debug("SECURITY_2_INC >> TRANSFER_END keyVerified={}", keyVerifiedFlag);
+        logger.debug("NODE {}: SECURITY_2_INC >> TRANSFER_END keyVerified={}", nodeId, keyVerifiedFlag);
         return outputData.toByteArray();
     }
 
-    public static Map<String, Object> parseTransferEnd(byte[] payload) {
-        logger.trace("Parsing SECURITY_2_TRANSFER_END");
+    public static Map<String, Object> parseTransferEnd(int nodeId, byte[] payload) {
+        logger.trace("NODE {}: Parsing SECURITY_2_TRANSFER_END", nodeId);
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         // payload[0] is the command class, payload[1] is the command
@@ -390,13 +396,13 @@ public class CommandClassSecurity2V1 {
         responseTable.put("KEY_REQUEST_COMPLETE", Boolean.valueOf((bitmask & 0x1) != 0));
         responseTable.put("KEY_VERIFIED", Boolean.valueOf((bitmask & 0x2) != 0));
 
-        logger.debug("SECURITY_2_INC << TRANSFER_END keyRequestComplete={} keyVerified={}",
+        logger.debug("NODE {}: SECURITY_2_INC << TRANSFER_END keyRequestComplete={} keyVerified={}", nodeId,
                 responseTable.get("KEY_REQUEST_COMPLETE"), responseTable.get("KEY_VERIFIED"));
         return responseTable;
     }
 
-    public static Map<String, Object> handleSecurity2DecapsulationUnencyptedPortions(byte[] payload) {
-        logger.debug("Parsing SECURITY_2_MESSAGE_ENCAPSULATION");
+    public static Map<String, Object> handleSecurity2DecapsulationUnencyptedPortions(int nodeId, byte[] payload) {
+        logger.debug("NODE {}: Parsing SECURITY_2_MESSAGE_ENCAPSULATION", nodeId);
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         // Variable length fields exist, so track the offset
@@ -411,8 +417,8 @@ public class CommandClassSecurity2V1 {
         responseTable.put("HAS_PLAINTEXT_EXTENSION", hasPlaintextExtension);
         boolean hasEncryptedExtension = bitSet.get(1);
         responseTable.put("HAS_ENCRYPTED_EXTENSION", hasEncryptedExtension);
-        logger.debug("Parsing SECURITY_2_MESSAGE_ENCAPSULATION plaintextExtension={}, encryptedExtension={}",
-                hasPlaintextExtension, hasEncryptedExtension);
+        logger.debug("NODE {}: Parsing SECURITY_2_MESSAGE_ENCAPSULATION plaintextExtension={}, encryptedExtension={}",
+                nodeId, hasPlaintextExtension, hasEncryptedExtension);
 
         // Parse the Extensions if they are present
         int extensionsStart = msgOffset;
@@ -426,18 +432,18 @@ public class CommandClassSecurity2V1 {
             int typebyte = multiByte & 0x3F;
             ZWaveS2EncapsulationExtensionType type = parse(typebyte);
             logger.debug(
-                    "Parsing SECURITY_2_MESSAGE_ENCAPSULATION extension type={} typebyte={} length={} multiByte={} critical={} moreToFollow={}",
-                    type, typebyte, length, multiByte, critical, hasPlaintextExtension);
+                    "NODE {}: Parsing SECURITY_2_MESSAGE_ENCAPSULATION extension type={} typebyte={} length={} multiByte={} critical={} moreToFollow={}",
+                    nodeId, type, typebyte, length, multiByte, critical, hasPlaintextExtension);
             if (type == null) {
                 logger.error(
-                        "Error parsing SECURITY_2_MESSAGE_ENCAPSULATION: could not determine extension type from typebyte="
-                                + typebyte);
+                        "NODE {}: Error parsing SECURITY_2_MESSAGE_ENCAPSULATION: could not determine extension type from typebyte={}",
+                        nodeId, typebyte);
                 return Collections.emptyMap();
             }
             if (type.isEncrypted()) {
                 logger.warn(
-                        "Encapsulation Extension Type {} should have been encrypted, but wasn't.  Encapsulation extension ignored.",
-                        type);
+                        "NODE {}: Encapsulation Extension Type {} should have been encrypted, but wasn't.  Encapsulation extension ignored.",
+                        nodeId, type);
             } else {
                 switch (type) {
                     // 3.6.5.3.3.1 Valid Extensions and Encrypted Extensions
@@ -445,8 +451,8 @@ public class CommandClassSecurity2V1 {
                         // Parse the SPAN Extension 3.6.5.3.3.1.1
                         if (length != 18) {
                             logger.error(
-                                    "Invalid length for SPAN extension, expected=18, found={}.  Encapsulation extension ignored.",
-                                    length);
+                                    "NODE {}: Invalid length for SPAN extension, expected=18, found={}.  Encapsulation extension ignored.",
+                                    nodeId, length);
                             // SPAN has the sender nonce, without it, we can't decrypt the payload so we stop
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
                         } else {
@@ -461,21 +467,24 @@ public class CommandClassSecurity2V1 {
                         if (critical) {
                             // CC:009F.01.03.11.008 A receiving node MUST discard the entire command if this flag is set
                             // to ‘1’ and the Type field advertises a value that the receiving node does not support
-                            logger.error("Encapsulation extension type={} is not supported and is marked as critical.  "
-                                    + "Dropping entire message", type);
+                            logger.error(
+                                    "NODE {}: Encapsulation extension type={} is not supported and is marked as critical.  Dropping entire message",
+                                    nodeId, type);
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
                         } else {
-                            logger.error("Encapsulation extension type={} is not supported.  Skipping", type);
+                            logger.error("NODE {}: Encapsulation extension type={} is not supported.  Skipping", nodeId,
+                                    type);
                         }
                     default:
                         if (critical) {
                             // CC:009F.01.03.11.008 A receiving node MUST discard the entire command if this flag is set
                             // to ‘1’ and the Type field advertises a value that the receiving node does not support
-                            logger.error("Encapsulation extension type={} is invalid and is marked as critical.  "
-                                    + "Dropping entire message", type);
+                            logger.error(
+                                    "NODE {}: Encapsulation extension type={} is invalid and is marked as critical.  Dropping entire message",
+                                    nodeId, type);
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
                         } else {
-                            logger.warn("Invalid encapsulation extension type={}.  Skipping", type);
+                            logger.warn("NODE {}: Invalid encapsulation extension type={}.  Skipping", nodeId, type);
                             // TODO: DB check OH code standards, should thsi be warn?
                         }
                         break;

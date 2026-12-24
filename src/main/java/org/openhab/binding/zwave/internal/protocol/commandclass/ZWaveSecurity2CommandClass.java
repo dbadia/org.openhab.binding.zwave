@@ -329,7 +329,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         if (performingSecureInclusion.get()) {
             logger.debug("NODE {}: SECURITY_2_INC State=NONCE_GET_RECEIVED", getNode().getNodeId());
         }
-        Map<String, Object> response = CommandClassSecurity2V1.parseNonceGet(payload.getPayloadBuffer());
+        Map<String, Object> response = CommandClassSecurity2V1.parseNonceGet(getNode().getNodeId(),
+                payload.getPayloadBuffer());
         int counterFromMessage = (int) response.get("SEQUENCE_NUMBER");
         if (validateCounter(counterFromMessage) == false) {
             // Counter was identical to one which was recently received, ignore it
@@ -342,7 +343,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         boolean mpanOutOfSync = nonceType == PreAgreedNonceType.MPAN;
         boolean spanOutOfSync = nonceType == PreAgreedNonceType.SPAN;
         if (lastREISentToNode != null) {
-            logger.warn("Overwriting old nonce data {}", SerialMessage.bb2hex(lastREISentToNode));
+            logger.warn("NODE {}: Overwriting old nonce data {}", getNode().getNodeId(),
+                    SerialMessage.bb2hex(lastREISentToNode));
         }
         lastREISentToNode = new byte[ENTROPHY_INPUT_SIZE];
         getCryptoProvider().fillFromPrng(lastREISentToNode);
@@ -353,11 +355,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         // message MUST carry an increment of the value carried in the previous outgoing message.
         // Reply with the Nonce Report
         try {
-            getController()
-                    .enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                            CommandClassSecurity2V1.buildNonceReport(getAndIncrementOutboundSequenceNumber(),
-                                    spanOutOfSync, mpanOutOfSync, lastREISentToNode))
-                            .withPriority(TransactionPriority.NonceResponse).build());
+            getController().enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
+                    CommandClassSecurity2V1.buildNonceReport(getNode().getNodeId(),
+                            getAndIncrementOutboundSequenceNumber(), spanOutOfSync, mpanOutOfSync, lastREISentToNode))
+                    .withPriority(TransactionPriority.NonceResponse).build());
             updateLastResponseQueuedAt(SECURITY_2_NONCE_REPORT);
         } catch (IOException e) {
             logger.error("NODE {}: error building NONCE_REPORT", getNode().getNodeId(), e);
@@ -370,7 +371,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         if (performingSecureInclusion.get()) {
             logger.debug("NODE {}: SECURITY_2_INC State=NONCE_REPORT_RECEIVED", getNode().getNodeId());
         }
-        Map<String, Object> response = CommandClassSecurity2V1.parseNonceReport(payload.getPayloadBuffer());
+        Map<String, Object> response = CommandClassSecurity2V1.parseNonceReport(getNode().getNodeId(),
+                payload.getPayloadBuffer());
         int counterFromMessage = (int) response.get("SEQUENCE_NUMBER");
         if (!validateCounter(counterFromMessage)) {
             // Counter was identical to one which was recently received, ignore it
@@ -465,7 +467,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     public byte[] decapsulateSecurityMessage(byte[] payloadBuffer) {
         // There are un-encrypted fields in the encapsulated message, parse those out first
         Map<String, Object> response = CommandClassSecurity2V1
-                .handleSecurity2DecapsulationUnencyptedPortions(payloadBuffer);
+                .handleSecurity2DecapsulationUnencyptedPortions(getNode().getNodeId(), payloadBuffer);
         if (response.isEmpty()) { // parse error
             logger.error("NODE {}: S2 decapsulation error, message dropped: command class parse error",
                     getNode().getNodeId());
@@ -536,7 +538,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     decryptionResyncsSinceLastSuccess = 0;
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
-                    logger.debug("NODE: {} decryption of new SPAN with key {} failed because of {}",
+                    logger.debug("NODE {}: decryption of new SPAN with key {} failed because of {}",
                             getNode().getNodeId(), candidateKey, e.getMessage());
                 }
             }
@@ -559,7 +561,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug(
-                            "NODE: {} decryption attempt with key {} and nonce #{} failed because of {}, trying next nonce",
+                            "NODE {}: decryption attempt with key {} and nonce #{} failed because of {}, trying next nonce",
                             getNode().getNodeId(), keyForDecryption, i, e.getMessage());
                 }
             }
@@ -621,7 +623,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     @Override
     public ZWaveMessagePayloadTransaction buildSecurityNonceGet() {
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildNonceGet())
+                getNode().getNodeId(), CommandClassSecurity2V1.buildNonceGet(getNode().getNodeId()))
                 .withExpectedResponseCommand(CommandClassSecurity2V1.SECURITY_2_NONCE_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
@@ -699,7 +701,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     @VisibleForTesting
     byte[] securelyEncapsulateTransaction(byte[] payload,
             Map<ZWaveS2EncapsulationExtensionType, byte[]> extensionToDataTable) {
-        logger.debug("Creating command message SECURITY_2_MESSAGE_ENCAPSULATION version 1");
+        logger.debug("NODE {}: Creating command message SECURITY_2_MESSAGE_ENCAPSULATION version 1",
+                getNode().getNodeId());
 
         if (performingSecureInclusion.get() == false) {
             // Store a copy of the message in case the node can't decrypt and we need to resend
@@ -825,7 +828,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     public ZWaveMessagePayloadTransaction buildKexGetMessage() {
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildKexGet())
+                getNode().getNodeId(), CommandClassSecurity2V1.buildKexGet(getNode().getNodeId()))
                 .withExpectedResponseCommand(CommandClassSecurity2V1.KEX_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
@@ -845,8 +848,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             logger.error("NODE {}: received KEX_REPORT but not in secure inclusion mode", getNode().getNodeId());
             return;
         }
-        Map<String, Object> response = CommandClassSecurity2V1
-                .parseSecurity2KexReportOrKexSet(payload.getPayloadBuffer(), true);
+        Map<String, Object> response = CommandClassSecurity2V1.parseSecurity2KexReportOrKexSet(getNode().getNodeId(),
+                payload.getPayloadBuffer(), true);
 
         Boolean clientSideAuthenticationBit = (Boolean) response.get("CLIENT_SIDE_AUTHENTICATION");
         Boolean echoBit = (Boolean) response.get("ECHO");
@@ -951,7 +954,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     public ZWaveMessagePayloadTransaction buildKexSetMessageForInitialKeyExchange(ZWaveKexData kexSetData) {
         this.kexSetDataSentToNode = kexSetData;
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildKexSet(kexSetData))
+                getNode().getNodeId(), CommandClassSecurity2V1.buildKexSet(getNode().getNodeId(), kexSetData))
                 .withExpectedResponseCommand(CommandClassSecurity2V1.PUBLIC_KEY_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
@@ -967,7 +970,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             logger.error("NODE {}: received PUBLIC_KEY_REPORT but not in secure inclusion mode", getNode().getNodeId());
             return;
         }
-        Map<String, Object> responseTable = CommandClassSecurity2V1.parsePublicKeyReport(payload.getPayloadBuffer());
+        Map<String, Object> responseTable = CommandClassSecurity2V1.parsePublicKeyReport(getNode().getNodeId(),
+                payload.getPayloadBuffer());
 
         // Including node: 1 bit
         Boolean includingNodeFlag = (Boolean) responseTable.get("INCLUDING_NODE");
@@ -999,14 +1003,15 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
     public ZWaveMessagePayloadTransaction buildPublicKeyReportMessage(byte[] ourPublicKeyBytes) throws IOException {
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildPublicKeyReport(ourPublicKeyBytes))
+                getNode().getNodeId(),
+                CommandClassSecurity2V1.buildPublicKeyReport(getNode().getNodeId(), ourPublicKeyBytes))
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
     }
 
     public ZWaveMessagePayloadTransaction buildFailMessage(ZWaveS2FailType failType) {
         return new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                CommandClassSecurity2V1.buildFail(failType)).build();
+                CommandClassSecurity2V1.buildFail(getNode().getNodeId(), failType)).build();
     }
 
     private void updateLastResponseQueuedAt(int security2Command) {
@@ -1031,7 +1036,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         }
         logger.debug("NODE {}: SECURITY_2_INC State=KEX_SET_ECHO_RECEIVED", getNode().getNodeId());
         Map<String, Object> responseTable = CommandClassSecurity2V1
-                .parseSecurity2KexReportOrKexSet(payload.getPayloadBuffer(), false);
+                .parseSecurity2KexReportOrKexSet(getNode().getNodeId(), payload.getPayloadBuffer(), false);
         // Step 16. B->A : KEX Set (echo) : The KEX Set command received from Node A in step 5 is confirmed via the
         // temporary secure channel. see CC:009F.01.00.11.097
         if (getNode().getSecurityCommandClasses() == null) {
@@ -1083,7 +1088,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
         // Reply with the Kex Report
         getController().enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                CommandClassSecurity2V1.buildKexReport(kexReportDataFromNode))
+                CommandClassSecurity2V1.buildKexReport(getNode().getNodeId(), kexReportDataFromNode))
                 .withPriority(TransactionPriority.Immediate).build());
         synchronized (timestampOfLastResponseQueued) {
             timestampOfLastResponseQueued.notify();
@@ -1100,7 +1105,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
         logger.debug("NODE {}: SECURITY_2_INC State=NETWORK_KEY_GET_RECEIVED", getNode().getNodeId());
-        Map<String, Object> response = CommandClassSecurity2V1.handleSecurity2KexGet(payload.getPayloadBuffer());
+        Map<String, Object> response = CommandClassSecurity2V1.handleSecurity2KexGet(getNode().getNodeId(),
+                payload.getPayloadBuffer());
         // Requested keys
         List<ZWaveKeyType> requestedKeyTypeList = (List<ZWaveKeyType>) response.get("REQUESTED_KEYS");
         // CC:009F.01.09.11.007 This field is used to request a network key. Only one key MUST be requested at a
@@ -1129,7 +1135,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         // Don't call withExpectedResponseCommand because the response can vary
         try {
             getController().enqueue(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                    CommandClassSecurity2V1.buildNetworkKeyReport(keyType, keyBytes))
+                    CommandClassSecurity2V1.buildNetworkKeyReport(getNode().getNodeId(), keyType, keyBytes))
                     .withPriority(TransactionPriority.Immediate).build());
         } catch (IOException e) {
             logger.error("NODE {}: SECURITY_2_INC error building NETWORK_KEY_REPORT", getNode().getNodeId(), e);
@@ -1158,7 +1164,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
          * MUST respond with Security 2 Transfer End with the field “Key verified” set to ‘1’
          */
         ZWaveCommandClassTransactionPayload outgoingPayload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildTransferEnd(true))
+                getNode().getNodeId(), CommandClassSecurity2V1.buildTransferEnd(getNode().getNodeId(), true))
                 // We can't predict the expected response
                 .withPriority(TransactionPriority.Immediate).build();
         getController().enqueue(outgoingPayload);
@@ -1179,7 +1185,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
         logger.debug("NODE {}: SECURITY_2_INC State=TRANSFER_END_RECEIVED", getNode().getNodeId());
-        Map<String, Object> response = CommandClassSecurity2V1.parseTransferEnd(payload.getPayloadBuffer());
+        Map<String, Object> response = CommandClassSecurity2V1.parseTransferEnd(getNode().getNodeId(),
+                payload.getPayloadBuffer());
 
         // key verified must be false / 0
         if ((Boolean) response.get("KEY_VERIFIED")) {
@@ -1278,7 +1285,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 try {
                     ourTempEcdhKeyPairGenerationInProgress.wait(_10_SECONDS_MILLIS);
                     if (this.ourTempEcdhKeyPair == null) {
-                        logger.debug("timed out waiting for S2 tempKey generation");
+                        logger.debug("NODE {}: timed out waiting for S2 tempKey generation", getNode().getNodeId());
                         return new byte[0];
                     }
                 } catch (InterruptedException e) {
@@ -1351,7 +1358,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         // use
         this.grantedKeysList = new ArrayList<>(Collections.singletonList(requestedKeysList.stream()
                 .sorted(Comparator.comparingInt(ZWaveKeyType::getSecurityLevel).reversed()).findFirst().get()));
-        logger.debug("NODE: {} will send {} out of requested {}", getNode().getNodeId(), grantedKeysList,
+        logger.debug("NODE {}: will send {} out of requested {}", getNode().getNodeId(), grantedKeysList,
                 requestedKeysList);
         this.keysThatNeedToBeSent = new ArrayList<>(this.grantedKeysList);
         // return defensive copy

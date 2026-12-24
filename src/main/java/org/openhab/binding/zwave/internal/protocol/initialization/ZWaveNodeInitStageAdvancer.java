@@ -674,7 +674,7 @@ public class ZWaveNodeInitStageAdvancer {
                     haltS2Pairing(security2CommandClass);
                     return;
                 }
-                logger.debug("NODE {}: SECURITY_2_INC << KEX_REPORT={}", node.getNodeId(), kexReportData);
+                logger.debug("NODE {}: SECURITY_2_INC << KEX_REPORT {}", node.getNodeId(), kexReportData);
 
                 // Step 4. A1 : Node A MUST verify the KEX Report and, if required, cancel the S2 bootstrapping as
                 // described in Section 3.6.6.4.1
