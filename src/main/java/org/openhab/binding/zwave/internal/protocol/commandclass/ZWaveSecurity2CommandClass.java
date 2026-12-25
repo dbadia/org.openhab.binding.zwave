@@ -228,6 +228,19 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     private byte[] lastMessageEncapsulated = null;
 
+    /**
+     * Set when we sent a NONCE_GET so the NONCE_REPORT which follows is used to establish a SPAN
+     */
+    @XStreamOmitField
+    private volatile boolean nonceGetOutstanding = false;
+
+    /**
+     * The sender entropy input of a SPAN established from a solicited NONCE_REPORT. It MUST be sent to the node in a
+     * SPAN extension with the next encapsulated message
+     */
+    @XStreamOmitField
+    private byte[] pendingSpanSenderEntropyInput = null;
+
     @XStreamOmitField
     private final Object responseQueuedLock = new Object();
 
@@ -392,7 +405,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 logger.error("NODE {}: error handling NONCE_REPORT, SOS bit set without nonce", getNode().getNodeId());
                 return;
             }
-            if (lastMessageEncapsulated != null) {
+            boolean solicited = nonceGetOutstanding;
+            nonceGetOutstanding = false;
+            if (lastMessageEncapsulated != null || solicited) {
                 /*
                  * Either
                  * 1) we prepared to send an encapsulated message but didn't have a SPAN, so we sent a NONCE_GET and
@@ -415,6 +430,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     return;
                 }
                 spanStorage.establish(keyInUse, newSpanGenerator);
+                if (solicited && performingSecureInclusion.get() == false) {
+                    // The transaction manager sends the transaction which needed this SPAN
+                    pendingSpanSenderEntropyInput = newSenderEntropyInput;
+                    return;
+                }
+                if (lastMessageEncapsulated == null) {
+                    return;
+                }
                 Map<ZWaveS2EncapsulationExtensionType, byte[]> extensionToDataTable = Collections
                         .singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, newSenderEntropyInput);
                 byte[] encapsulated = securelyEncapsulateTransaction(lastMessageEncapsulated, extensionToDataTable);
@@ -618,10 +641,17 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     }
 
     /**
-     * This is called from the controller - it never needs to pass extensions
+     * This is called from the transaction manager. A SPAN established from a NONCE_REPORT it solicited is sent in a
+     * SPAN extension
      */
     @Override
     public byte[] securelyEncapsulateTransaction(byte[] payload) {
+        byte[] senderEntropyInput = pendingSpanSenderEntropyInput;
+        pendingSpanSenderEntropyInput = null;
+        if (senderEntropyInput != null) {
+            return securelyEncapsulateTransaction(payload,
+                    Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, senderEntropyInput));
+        }
         return securelyEncapsulateTransaction(payload, Collections.emptyMap());
     }
 
@@ -632,6 +662,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
     @Override
     public ZWaveMessagePayloadTransaction buildSecurityNonceGet() {
+        nonceGetOutstanding = true;
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
                 getNode().getNodeId(), CommandClassSecurity2V1.buildNonceGet(getNode().getNodeId()))
                 .withExpectedResponseCommand(CommandClassSecurity2V1.SECURITY_2_NONCE_REPORT)

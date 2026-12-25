@@ -351,6 +351,41 @@ public class ZWaveSecurity2CommandClassTest {
         assertTrue(System.currentTimeMillis() - start < 1000);
     }
 
+    /**
+     * After inclusion the transaction manager sends a NONCE_GET, the NONCE_REPORT establishes the SPAN and the next
+     * encapsulated message carries the SPAN extension so the node can decrypt it
+     */
+    @Test
+    public void testSolicitedNonceReportEstablishesSpanForNextTransaction() throws Exception {
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node.getNodeId()).thenReturn(0x01);
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x02);
+        ZWaveSecurity2CommandClass controllerSide = new ZWaveSecurity2CommandClass(node, controller,
+                Mockito.mock(ZWaveEndpoint.class));
+        controllerSide.setNetworkKeys(CryptoInitTestHelper.keys);
+        controllerSide.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED));
+
+        ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
+        deviceSide.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED));
+        deviceSide.lastREISentToNode = REI.clone();
+
+        assertFalse(controllerSide.isNonceAvailable());
+        assertArrayEquals(HEX.parseHex("9f01"), controllerSide.buildSecurityNonceGet().getPayloadBuffer());
+        controllerSide.handleNonceReport(new ZWaveCommandClassPayload(HEX.parseHex("9f020501" + HEX.formatHex(REI))),
+                0);
+        assertTrue(controllerSide.isNonceAvailable());
+        // The transaction manager sends the original transaction, nothing is resent from the handler
+        Mockito.verify(controller, Mockito.never()).enqueue(Mockito.any());
+        Mockito.verify(controller, Mockito.never()).enqueueNonce(Mockito.any());
+
+        assertArrayEquals(PLAINTEXT,
+                deviceSide.decapsulateSecurityMessage(controllerSide.securelyEncapsulateTransaction(PLAINTEXT)));
+        assertArrayEquals(PLAINTEXT,
+                deviceSide.decapsulateSecurityMessage(controllerSide.securelyEncapsulateTransaction(PLAINTEXT)));
+    }
+
     @Test
     public void testCompleteSecureInclusionDiscardsTempKeys() throws Exception {
         ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();

@@ -35,7 +35,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.apache.commons.lang3.NotImplementedException;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.zwave.internal.protocol.SerialMessage.SerialMessageClass;
 import org.openhab.binding.zwave.internal.protocol.SerialMessage.SerialMessageType;
@@ -926,8 +925,6 @@ public class ZWaveTransactionManager {
                 if (securityCommandClasses.contains(COMMAND_CLASS_SECURITY_2)) {
                     securityEncapsulationCommand = (ZWaveSecurity2CommandClass) node
                             .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
-
-                    securityEncapsulationCommand = new ZWaveSecurity2CommandClass(node, controller, null);
                 } else if (securityCommandClasses.contains(COMMAND_CLASS_SECURITY)) {
                     securityEncapsulationCommand = (ZWaveSecurity0CommandClass) node
                             .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
@@ -945,8 +942,20 @@ public class ZWaveTransactionManager {
                     // We have a NONCE, so encapsulate and send
                     logger.trace("NODE {}: NONCE available so {} encap and send.", transaction.getNodeId(),
                             abbreviation);
-                    throw new NotImplementedException("TODO"); // TODO: DB we need to do something here?
-
+                    byte[] encapsulated = securityEncapsulationCommand
+                            .securelyEncapsulateTransaction(transaction.getPayloadBuffer());
+                    if (encapsulated == null) {
+                        logger.error("NODE {}: {} encapsulation failed, transaction dropped", transaction.getNodeId(),
+                                abbreviation);
+                        return;
+                    }
+                    ZWaveCommandClassTransactionPayload securePayload = new ZWaveCommandClassTransactionPayload(
+                            transaction.getNodeId(), encapsulated, TransactionPriority.RealTime,
+                            transaction.getExpectedCommandClass(), transaction.getExpectedCommandClassCommand());
+                    // Get the serial message for the secure message and add it to our transaction so it correlates
+                    // properly
+                    serialMessage = securePayload.getSerialMessage();
+                    transaction.setSerialMessage(serialMessage);
                 } else {
                     // Request a nonce - create a temporary transaction
                     // We keep a reference to the original transaction so that if the nonce transaction fails, then
@@ -959,18 +968,6 @@ public class ZWaveTransactionManager {
             } else {
                 logger.trace("getTransactionToSend 6");
                 serialMessage = transaction.getSerialMessage();
-            }
-
-            if (securityEncapsulationCommand != null) {
-                ZWaveCommandClassTransactionPayload securePayload = new ZWaveCommandClassTransactionPayload(
-                        transaction.getNodeId(),
-                        securityEncapsulationCommand.securelyEncapsulateTransaction(transaction.getPayloadBuffer()),
-                        TransactionPriority.RealTime, transaction.getExpectedCommandClass(),
-                        transaction.getExpectedCommandClassCommand());
-                // Get the serial message for the secure message and add it to our transaction so it correlates
-                // properly
-                serialMessage = securePayload.getSerialMessage();
-                transaction.setSerialMessage(serialMessage);
             }
 
             // Add this message to the outstandingTransactions list
