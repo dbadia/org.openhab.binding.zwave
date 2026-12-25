@@ -571,7 +571,7 @@ public class CommandClassSecurity2V1 {
         }
         // Parse the byte into it's corresponding enum bits
         List<B> parsedList = new ArrayList<>();
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < Byte.SIZE; i++) {
             boolean set = bitSet.get(i);
             if (set) {
                 B enumValue = (B) bitMaskLookupTable.get(i);

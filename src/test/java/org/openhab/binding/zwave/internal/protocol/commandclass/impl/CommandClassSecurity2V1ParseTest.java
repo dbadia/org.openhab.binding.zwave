@@ -15,9 +15,14 @@ package org.openhab.binding.zwave.internal.protocol.commandclass.impl;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2KexScheme;
 
 public class CommandClassSecurity2V1ParseTest {
     private static final HexFormat HEX = HexFormat.of();
@@ -65,5 +70,22 @@ public class CommandClassSecurity2V1ParseTest {
         assertEquals(Boolean.TRUE, both.get("SOS"));
         assertEquals(Boolean.TRUE, both.get("MOS"));
         assertArrayEquals(HEX.parseHex("00112233445566778899aabbccddeeff"), (byte[]) both.get("NONCE"));
+    }
+
+    /**
+     * A node requesting S2 Access Control and S0 (bit 7). The KEX_REPORT echo must be identical, otherwise the node
+     * aborts with KEX_FAIL_AUTH
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    public void testKexReportWithS0EchoesAllRequestedKeys() {
+        Map<String, Object> response = CommandClassSecurity2V1.parseSecurity2KexReportOrKexSet(29,
+                HEX.parseHex("9f0500020184"), true);
+        List<ZWaveKeyType> requestedKeys = (List<ZWaveKeyType>) response.get("REQUESTED_KEYS");
+        assertEquals(List.of(ZWaveKeyType.S2_ACCESS_CONTROL, ZWaveKeyType.S0), requestedKeys);
+
+        ZWaveKexData kexReport = new ZWaveKexData(false, (List<ZWaveS2KexScheme>) response.get("SUPPORTED_KEX_SCHEMES"),
+                (List<ZWaveS2ECDHProfile>) response.get("SUPPORTED_ECDH_PROFILES"), requestedKeys);
+        assertArrayEquals(HEX.parseHex("9f0501020184"), CommandClassSecurity2V1.buildKexReport(29, kexReport));
     }
 }
