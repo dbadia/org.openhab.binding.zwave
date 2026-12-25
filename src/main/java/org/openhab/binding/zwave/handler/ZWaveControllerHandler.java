@@ -16,6 +16,7 @@ import static org.openhab.binding.zwave.ZWaveBindingConstants.*;
 import static org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.exceptionToLog;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Calendar;
 import java.util.Collection;
@@ -205,11 +206,27 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
         String lastModified = bundle.getHeaders().get("Bnd-LastModified");
         String buildTime = lastModified;
         try {
-            buildTime = Instant.ofEpochMilli(Long.parseLong(lastModified)).toString();
+            Instant buildInstant = Instant.ofEpochMilli(Long.parseLong(lastModified));
+            buildTime = buildInstant + " " + formatBuildAge(buildInstant, Instant.now());
         } catch (NumberFormatException e) {
             // log the raw header value
         }
         logger.debug("ZWave binding version {} built {}", bundle.getVersion(), buildTime);
+    }
+
+    static String formatBuildAge(Instant buildTime, Instant now) {
+        Duration age = Duration.between(buildTime, now);
+        if (age.isNegative()) {
+            age = Duration.ZERO;
+        }
+        if (age.toMinutes() < 60) {
+            long minutes = age.toMinutes();
+            return "(" + minutes + (minutes == 1 ? " minute" : " minutes") + " ago)";
+        } else if (age.toHours() < 24) {
+            long hours = age.toHours();
+            return "(" + hours + (hours == 1 ? " hour" : " hours") + " ago)";
+        }
+        return "(more than 1 day ago)";
     }
 
     public ZWaveController getController() {
