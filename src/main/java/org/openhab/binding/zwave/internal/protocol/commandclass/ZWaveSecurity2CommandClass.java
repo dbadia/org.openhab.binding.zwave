@@ -595,6 +595,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     // Clear the REI since we used the data to build the SPAN
                     lastREISentToNode = null;
                     decryptionResyncsSinceLastSuccess = 0;
+                    logger.debug("NODE {}: SECURITY_2_RXD {}", getNode().getNodeId(), SerialMessage.bb2hex(plaintext));
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug("NODE {}: decryption of new SPAN with key {} failed because of {}",
@@ -617,6 +618,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     byte[] plaintext = getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption),
                             keyForDecryption, nonce, aad);
                     decryptionResyncsSinceLastSuccess = 0;
+                    logger.debug("NODE {}: SECURITY_2_RXD {}", getNode().getNodeId(), SerialMessage.bb2hex(plaintext));
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug(
