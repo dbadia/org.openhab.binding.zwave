@@ -142,15 +142,15 @@ public class CommandClassSecurity2V1 {
         return outputData.toByteArray();
     }
 
-    public static Map<String, Object> handleSecurity2KexGet(int nodeId, byte[] payload) {
-        logger.trace("NODE {}: Parsing SECURITY_2_KEX_GET", nodeId);
+    public static Map<String, Object> parseNetworkKeyGet(int nodeId, byte[] payload) {
+        logger.trace("NODE {}: Parsing SECURITY_2_NETWORK_KEY_GET", nodeId);
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
-        // Parse 'Requested Key' (1 byte)
-        List<ZWaveKeyType> requestedKeysList = parseBitMask(payload[5], ZWaveKeyType.class, ZWaveKeyType.class);
+        // Parse 'Requested Key' (1 byte) which follows the command class and command bytes
+        List<ZWaveKeyType> requestedKeysList = parseBitMask(payload[2], ZWaveKeyType.class, ZWaveKeyType.class);
         responseTable.put("REQUESTED_KEYS", requestedKeysList);
 
-        logger.debug("NODE {}: SECURITY_2_INC << KEX_GET requestedKeysList={}", nodeId, requestedKeysList);
+        logger.debug("NODE {}: SECURITY_2_INC << NETWORK_KEY_GET requestedKeysList={}", nodeId, requestedKeysList);
         // Return the map of processed response data;
         return responseTable;
     }

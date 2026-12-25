@@ -1181,7 +1181,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
         logger.debug("NODE {}: SECURITY_2_INC State=NETWORK_KEY_GET_RECEIVED", getNode().getNodeId());
-        Map<String, Object> response = CommandClassSecurity2V1.handleSecurity2KexGet(getNode().getNodeId(),
+        Map<String, Object> response = CommandClassSecurity2V1.parseNetworkKeyGet(getNode().getNodeId(),
                 payload.getPayloadBuffer());
         // Requested keys
         List<ZWaveKeyType> requestedKeyTypeList = (List<ZWaveKeyType>) response.get("REQUESTED_KEYS");
@@ -1195,7 +1195,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
         ZWaveKeyType keyType = requestedKeyTypeList.get(0);
-        // TODO: DB ensure the key they requested matches one we granted
+        // CC:009F.01.09.11.008 the requested key MUST have been granted in KEX_SET
+        if (grantedKeysList == null || !grantedKeysList.contains(keyType)) {
+            logger.error(
+                    "NODE {}: SECURITY_2_INC State=FAILED, Reason=SPEC_VIOLATION NETWORK_KEY_GET requested {} but granted {}",
+                    getNode().getNodeId(), keyType, grantedKeysList);
+            abortSecureInclusion();
+            return;
+        }
 
         // Reply with NETWORK_KEY_REPORT
         byte[] keyBytes = securityNetworkKeys.getKey(keyType).getEncoded();

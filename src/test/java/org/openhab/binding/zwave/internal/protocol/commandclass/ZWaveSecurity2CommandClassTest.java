@@ -386,6 +386,39 @@ public class ZWaveSecurity2CommandClassTest {
                 deviceSide.decapsulateSecurityMessage(controllerSide.securelyEncapsulateTransaction(PLAINTEXT)));
     }
 
+    /**
+     * Step 20 NETWORK_KEY_GET from NODE 6: 9F 09 01 requests S2 Unauthenticated
+     */
+    @Test
+    public void testNetworkKeyGetIsAnswered() throws Exception {
+        assertEquals(List.of(ZWaveKeyType.S2_UNAUTHENTICATED),
+                parseNetworkKeyGet(6, HEX.parseHex("9f0901")).get("REQUESTED_KEYS"));
+
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node.getNodeId()).thenReturn(0x06);
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x01);
+        ZWaveSecurity2CommandClass s2 = new ZWaveSecurity2CommandClass(node, controller,
+                Mockito.mock(ZWaveEndpoint.class));
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        s2.deriveTempKeysFromPrk(PRK);
+        s2.setIsPairing(true);
+        s2.buildKeysToSendList(List.of(ZWaveKeyType.S2_UNAUTHENTICATED));
+
+        // No SPAN for the temporary key, so a NONCE_GET is sent before the NETWORK_KEY_REPORT
+        s2.handleKeyGet(new ZWaveCommandClassPayload(HEX.parseHex("9f0901")), 0);
+        ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
+                .forClass(ZWaveCommandClassTransactionPayload.class);
+        Mockito.verify(controller).enqueueNonce(sent.capture());
+        assertArrayEquals(HEX.parseHex("9f01"), sent.getValue().getPayloadBuffer());
+        assertTrue(s2.continueSecureInclusion.get());
+
+        // A key which wasn't granted aborts the inclusion
+        s2.handleKeyGet(new ZWaveCommandClassPayload(HEX.parseHex("9f0902")), 0);
+        assertFalse(s2.continueSecureInclusion.get());
+    }
+
     @Test
     public void testCompleteSecureInclusionDiscardsTempKeys() throws Exception {
         ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
