@@ -952,6 +952,42 @@ public class ZWaveNode {
     }
 
     /**
+     * CC:009F.01.00.21.00B An S2 node only supports its command classes when communication uses its highest granted
+     * Security Class, so everything sent to a securely included S2 node is encrypted
+     */
+    private boolean doesMessageRequireS2Encapsulation(ZWaveCommandClassPayload payload) {
+        ZWaveSecurity2CommandClass security2CommandClass = (ZWaveSecurity2CommandClass) getCommandClass(
+                CommandClass.COMMAND_CLASS_SECURITY_2);
+        if (security2CommandClass == null || !security2CommandClass.isSecurelyIncluded()) {
+            return false;
+        }
+
+        final CommandClass commandClass = CommandClass.getCommandClass(payload.getCommandClassId());
+        if (commandClass == CommandClass.COMMAND_CLASS_SECURITY_2) {
+            return ZWaveSecurity2CommandClass.doesCommandRequireSecurityEncapsulation(payload.getCommandClassCommand());
+        }
+        // Transport Service is applied outside of security encapsulation
+        return commandClass != CommandClass.COMMAND_CLASS_NO_OPERATION
+                && commandClass != CommandClass.COMMAND_CLASS_TRANSPORT_SERVICE
+                && commandClass != CommandClass.COMMAND_CLASS_SECURITY;
+    }
+
+    /**
+     * Gets the command class used to security encapsulate messages to this node. S2 is used once the node has been
+     * securely included with S2, otherwise S0 is used if the node supports it.
+     *
+     * @return the security command class or null if the node can't be sent secure messages
+     */
+    public ZWaveSecurityCommandClass getSecurityEncapsulationCommandClass() {
+        ZWaveSecurity2CommandClass security2CommandClass = (ZWaveSecurity2CommandClass) getCommandClass(
+                CommandClass.COMMAND_CLASS_SECURITY_2);
+        if (security2CommandClass != null && security2CommandClass.isSecurelyIncluded()) {
+            return security2CommandClass;
+        }
+        return (ZWaveSecurity0CommandClass) getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
+    }
+
+    /**
      * Get an association group
      *
      * @param group
@@ -1182,7 +1218,7 @@ public class ZWaveNode {
         }
 
         // Check if we need to secure this message
-        if (doesMessageRequireSecurityEncapsulation(0, transaction)) {
+        if (doesMessageRequireSecurityEncapsulation(0, transaction) || doesMessageRequireS2Encapsulation(transaction)) {
             logger.debug("NODE {}: Command {} 0x{} is required to be secured", nodeId,
                     CommandClass.getCommandClass(transaction.getCommandClassId()),
                     Integer.toHexString(transaction.getCommandClassCommand()));

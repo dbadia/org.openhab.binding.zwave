@@ -137,13 +137,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     // @formatter:on
 
     @XStreamOmitField
-    private final byte[] homeId;
-
-    @XStreamOmitField
-    private final int controllerNodeId;
-
-    @XStreamOmitField
-    private final Object kexDataLock = new Object();
+    private Object kexDataLock = new Object();
 
     @XStreamOmitField
     private ZWaveKexData kexSetDataSentToNode = null;
@@ -242,14 +236,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     private byte[] pendingSpanSenderEntropyInput = null;
 
     @XStreamOmitField
-    private final Object responseQueuedLock = new Object();
+    private Object responseQueuedLock = new Object();
 
     /**
      * The time each CommandClassSecurity2V1 command was last queued for transmission to the node, guarded by
      * {@link #responseQueuedLock}
      */
     @XStreamOmitField
-    private final Map<Integer, Long> responseQueuedAt = new HashMap<>();
+    private Map<Integer, Long> responseQueuedAt = new HashMap<>();
 
     /**
      * Flag that is periodically checked by ZWaveNodeInitStageAdvancer to see if secure pairing should continue
@@ -312,7 +306,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     int decryptionResyncsSinceLastSuccess = 0;
 
     @XStreamOmitField
-    private final Object transferEndLock = new Object();
+    private Object transferEndLock = new Object();
 
     /**
      * Used for co-ordination of if/when the TRANSFER_END command was received, guarded by {@link #transferEndLock}
@@ -332,9 +326,40 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     public ZWaveSecurity2CommandClass(ZWaveNode node, ZWaveController controller, ZWaveEndpoint endpoint) {
         super(node, controller, endpoint);
-        this.controllerNodeId = controller.getOwnNodeId();
-        this.homeId = ByteBuffer.allocate(4).putInt(controller.getHomeId()).array();
         ZWaveCryptoOperationsFactory.getCryptoProvider();
+    }
+
+    /**
+     * XStream doesn't call the constructor, so recreate the transient state when the node is restored from file
+     */
+    private Object readResolve() {
+        kexDataLock = new Object();
+        ourTempEcdhKeyPairGenerationInProgress = new AtomicBoolean(false);
+        duplicateSequenceCounterQueue = EvictingQueue.create(5);
+        responseQueuedLock = new Object();
+        responseQueuedAt = new HashMap<>();
+        continueSecureInclusion = new AtomicBoolean(true);
+        ecdhProfileInUse = ZWaveS2ECDHProfile.Curve25519;
+        performingSecureInclusion = new AtomicBoolean(false);
+        pairingKeyInUse = ZWaveKeyType.S2_TEMP;
+        spanStorage = new ZWaveSpanStorage();
+        transferEndLock = new Object();
+        return this;
+    }
+
+    /**
+     * @return true once S2 bootstrapping has completed and keys were granted to the node
+     */
+    public boolean isSecurelyIncluded() {
+        return grantedKeysList != null && !grantedKeysList.isEmpty() && !performingSecureInclusion.get();
+    }
+
+    private int getControllerNodeId() {
+        return getController().getOwnNodeId();
+    }
+
+    private byte[] getHomeIdBytes() {
+        return ByteBuffer.allocate(4).putInt(getController().getHomeId()).array();
     }
 
     @Override
@@ -477,7 +502,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         // CC:009F.01.00.11.009 The following data structure MUST be used as AAD input for each CCM operation.
         baos.write(senderNodeId);
         baos.write(destinationTag);
-        baos.write(homeId);
+        baos.write(getHomeIdBytes());
         baos.write(ByteBuffer.allocate(2).putShort(messageLength).array());
         baos.write(sequenceNumber);
         BitSet bitmask = new BitSet(8); // All zeros/unset, reserved are high 6 bits
@@ -523,8 +548,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
         try {
             // Decrypt the ciphertext using AES CCM
-            int destinationTag = controllerNodeId; // Singlecast frame is all we support, so the Receiver NodeID which
-                                                   // is that of the controller
+            int destinationTag = getControllerNodeId(); // Singlecast frame is all we support, so the Receiver NodeID
+                                                        // which
+            // is that of the controller
             int messageLength = payloadBuffer.length;
             aad = generateCcmAeadData(getNode().getNodeId(), destinationTag, (short) messageLength, sequenceNumber,
                     hasExtension, hasEncryptedExtension, nonEncryptedExtensionBytes);
@@ -804,8 +830,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
              * Instead, the AAD is computed by each side independently. See 3.6.4.4 AES-128 CCM Encryption and
              * Authentication
              */
-            byte[] tempAad = generateCcmAeadData(controllerNodeId, getNode().getNodeId(), (short) 0, sequenceNumber,
-                    hasUnencryptedExtension, hasEncryptedExtension, unencryptedExtensionBuffer);
+            byte[] tempAad = generateCcmAeadData(getControllerNodeId(), getNode().getNodeId(), (short) 0,
+                    sequenceNumber, hasUnencryptedExtension, hasEncryptedExtension, unencryptedExtensionBuffer);
             // Before we can build the real AAD, we need to compute the message length, which requires the AAD
             int ciphertextLength = getCryptoProvider().computeAesCcmOutputSize(dataToEncrypt.size(), iv, tempAad);
             // Now that we have the size of the ciphertext, create the real aad with true message length

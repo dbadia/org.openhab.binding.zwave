@@ -21,7 +21,11 @@ import org.junit.jupiter.api.Test;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAssociationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiAssociationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiInstanceCommandClass;
+import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity2CommandClass;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTestHelper;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
+import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayloadBuilder;
 
 /**
  * Test for {@link ZWaveNode}
@@ -88,5 +92,34 @@ public class ZWaveNodeTest {
         List<ZWaveCommandClassPayload> response = processCommand(new byte[] { 0x60, 0x0D, 0x01 });
 
         assertNull(response);
+    }
+
+    private boolean requiresSecurity(ZWaveNode node, int... payload) {
+        byte[] bytes = new byte[payload.length];
+        for (int i = 0; i < payload.length; i++) {
+            bytes[i] = (byte) payload[i];
+        }
+        ZWaveCommandClassTransactionPayload transaction = new ZWaveCommandClassTransactionPayloadBuilder(
+                node.getNodeId(), bytes).build();
+        return node.encapsulate(transaction, 0).getRequiresSecurity();
+    }
+
+    @Test
+    public void testS2IncludedNodeEncryptsAllCommands() {
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = new ZWaveNode(1, 2, null);
+        ZWaveSecurity2CommandClass security2 = new ZWaveSecurity2CommandClass(node, null, null);
+        node.addCommandClass(security2);
+
+        // S2 supported but not bootstrapped
+        assertFalse(requiresSecurity(node, 0x72, 0x04));
+        assertNull(node.getSecurityEncapsulationCommandClass());
+
+        security2.buildKeysToSendList(List.of(ZWaveKeyType.S2_UNAUTHENTICATED));
+        assertSame(security2, node.getSecurityEncapsulationCommandClass());
+        assertTrue(requiresSecurity(node, 0x72, 0x04));
+        assertTrue(requiresSecurity(node, 0x9F, 0x0D));
+        assertFalse(requiresSecurity(node, 0x9F, 0x01, 0x05));
+        assertFalse(requiresSecurity(node, 0x00, 0x00));
     }
 }

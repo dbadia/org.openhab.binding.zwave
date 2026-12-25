@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.lang.reflect.Array;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -40,6 +41,9 @@ import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAlarmSensor
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveClimateControlScheduleCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
+import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity2CommandClass;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTestHelper;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.w3c.dom.Document;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
@@ -199,5 +203,21 @@ public class ZWaveNodeSerializerTest {
         CommandClass[] expected = node.getEndpoint(endpointId).getSecureCommandClasses().stream().sorted()
                 .toArray(ZWaveCommandClass.CommandClass[]::new);
         assertArrayEquals(expected, vals);
+    }
+
+    @Test
+    public void testS2StateRestoredFromFile() {
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = createInitializedNode(0, 0);
+        ZWaveSecurity2CommandClass security2 = new ZWaveSecurity2CommandClass(node, null, null);
+        node.getEndpoint(0).addCommandClass(security2);
+        security2.buildKeysToSendList(List.of(ZWaveKeyType.S2_UNAUTHENTICATED));
+        serializer.serializeNode(node);
+
+        ZWaveNode deserializedNode = serializer.deserializeNode(0, 0);
+        ZWaveSecurity2CommandClass restored = (ZWaveSecurity2CommandClass) deserializedNode.getEndpoint(0)
+                .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
+        assertNotNull(restored);
+        assertTrue(restored.isSecurelyIncluded());
     }
 }

@@ -20,7 +20,6 @@ import java.util.Collection;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -42,8 +41,6 @@ import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionP
 import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionState;
 import org.openhab.binding.zwave.internal.protocol.ZWaveTransactionResponse.State;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
-import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity0CommandClass;
-import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity2CommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurityCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveWakeUpCommandClass;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.ZWaveCommandProcessor;
@@ -921,17 +918,10 @@ public class ZWaveTransactionManager {
             ZWaveSecurityCommandClass securityEncapsulationCommand = null; // Will be set if security is needed
 
             if (transaction.getRequiresSecurity()) {
-                Set<CommandClass> securityCommandClasses = node.getSecurityCommandClasses();
-                if (securityCommandClasses.contains(COMMAND_CLASS_SECURITY_2)) {
-                    securityEncapsulationCommand = (ZWaveSecurity2CommandClass) node
-                            .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
-                } else if (securityCommandClasses.contains(COMMAND_CLASS_SECURITY)) {
-                    securityEncapsulationCommand = (ZWaveSecurity0CommandClass) node
-                            .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
-                }
+                securityEncapsulationCommand = node.getSecurityEncapsulationCommandClass();
                 if (securityEncapsulationCommand == null) {
                     logger.error(
-                            "NODE {}: transaction required security but COMMAND_CLASS_SECURITY and COMMAND_CLASS_SECURITY_2 were not found.",
+                            "NODE {}: transaction required security but no usable security command class was found.",
                             transaction.getNodeId());
                     return;
                 }
