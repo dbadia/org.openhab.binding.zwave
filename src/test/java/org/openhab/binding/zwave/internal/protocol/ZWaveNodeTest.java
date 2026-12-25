@@ -13,11 +13,13 @@
 package org.openhab.binding.zwave.internal.protocol;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAssociationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiAssociationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiInstanceCommandClass;
@@ -121,5 +123,35 @@ public class ZWaveNodeTest {
         assertTrue(requiresSecurity(node, 0x9F, 0x0D));
         assertFalse(requiresSecurity(node, 0x9F, 0x01, 0x05));
         assertFalse(requiresSecurity(node, 0x00, 0x00));
+    }
+
+    @Test
+    public void testSupervisionGetIsDecapsulatedAndReported() {
+        ZWaveController controller = mock(ZWaveController.class);
+        ZWaveNode node = new ZWaveNode(1, 2, controller);
+
+        // SUPERVISION_GET session 5 (status updates requested) containing DOOR_LOCK_REPORT secured
+        List<ZWaveCommandClassPayload> response = node.processCommand(new ZWaveCommandClassPayload(new byte[] { 0x6C,
+                0x01, (byte) 0x85, 0x07, 0x62, 0x03, (byte) 0xFF, 0x00, 0x00, (byte) 0xFE, (byte) 0xFE }));
+
+        assertNotNull(response);
+        assertEquals(1, response.size());
+        assertArrayEquals(new byte[] { 0x62, 0x03, (byte) 0xFF, 0x00, 0x00, (byte) 0xFE, (byte) 0xFE },
+                response.get(0).getPayloadBuffer());
+
+        ArgumentCaptor<ZWaveCommandClassTransactionPayload> report = ArgumentCaptor
+                .forClass(ZWaveCommandClassTransactionPayload.class);
+        verify(controller).sendData(report.capture());
+        assertArrayEquals(new byte[] { 0x6C, 0x02, 0x05, (byte) 0xFF, 0x00 }, report.getValue().getPayloadBuffer());
+    }
+
+    @Test
+    public void testSupervisionGetTruncated() {
+        ZWaveController controller = mock(ZWaveController.class);
+        ZWaveNode node = new ZWaveNode(1, 2, controller);
+
+        assertNull(
+                node.processCommand(new ZWaveCommandClassPayload(new byte[] { 0x6C, 0x01, 0x05, 0x07, 0x62, 0x03 })));
+        verify(controller, never()).sendData(any());
     }
 }

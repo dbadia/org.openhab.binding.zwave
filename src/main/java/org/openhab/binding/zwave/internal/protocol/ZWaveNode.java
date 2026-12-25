@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.zwave.internal.HexToIntegerConverter;
+import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionPriority;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAssociationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCRC16EncapsulationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass;
@@ -49,6 +50,7 @@ import org.openhab.binding.zwave.internal.protocol.event.ZWaveNodeStatusEvent;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStage;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
+import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayloadBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,6 +69,11 @@ public class ZWaveNode {
 
     @XStreamOmitField
     private static final Logger logger = LoggerFactory.getLogger(ZWaveNode.class);
+
+    private static final int SUPERVISION_GET = 0x01;
+    private static final int SUPERVISION_REPORT = 0x02;
+    private static final int SUPERVISION_SESSION_ID_MASK = 0x3F;
+    private static final int SUPERVISION_STATUS_SUCCESS = 0xFF;
 
     @XStreamOmitField
     private ZWaveController controller;
@@ -1358,6 +1365,21 @@ public class ZWaveNode {
             securityDecapOk = true;
         }
 
+        Integer supervisionSessionId = null;
+        if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_SUPERVISION.getKey()
+                && payload.getCommandClassCommand() == SUPERVISION_GET) {
+            logger.debug("NODE {}: Decapsulating COMMAND_CLASS_SUPERVISION", getNodeId());
+
+            int encapsulatedLength = payload.getPayloadLength() > 3 ? payload.getPayloadByte(3) : 0;
+            if (encapsulatedLength < 2 || payload.getPayloadLength() < 4 + encapsulatedLength) {
+                logger.debug("NODE {}: COMMAND_CLASS_SUPERVISION corrupted payload {}", getNodeId(),
+                        SerialMessage.bb2hex(payload.getPayloadBuffer()));
+                return null;
+            }
+            supervisionSessionId = payload.getPayloadByte(2) & SUPERVISION_SESSION_ID_MASK;
+            payload = new ZWaveCommandClassPayload(payload, 4, 4 + encapsulatedLength);
+        }
+
         int endpointNumber = 0;
 
         if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_MULTI_CHANNEL.getKey()
@@ -1390,10 +1412,6 @@ public class ZWaveNode {
                         SerialMessage.bb2hex(payload.getPayloadBuffer()));
                 return null;
             }
-        }
-
-        if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_SUPERVISION.getKey()) {
-            logger.debug("NODE {}: Decapsulating COMMAND_CLASS_SUPERVISION", getNodeId());
         }
 
         List<ZWaveCommandClassPayload> commands = new ArrayList<ZWaveCommandClassPayload>();
@@ -1462,8 +1480,23 @@ public class ZWaveNode {
             }
         }
 
+        if (supervisionSessionId != null) {
+            sendSupervisionReport(supervisionSessionId);
+        }
+
         // Return the list of commands we've processed
         return commands;
+    }
+
+    /**
+     * Tells the node that the command it sent in a SUPERVISION_GET was handled, otherwise it treats it as not
+     * delivered
+     */
+    private void sendSupervisionReport(int sessionId) {
+        logger.debug("NODE {}: Sending SUPERVISION_REPORT SUCCESS for session {}", getNodeId(), sessionId);
+        sendMessage(new ZWaveCommandClassTransactionPayloadBuilder(getNodeId(), CommandClass.COMMAND_CLASS_SUPERVISION,
+                SUPERVISION_REPORT).withPayload(sessionId, SUPERVISION_STATUS_SUCCESS, 0)
+                .withPriority(TransactionPriority.Immediate).build());
     }
 
     public void sendMessage(ZWaveCommandClassTransactionPayload payload) {
