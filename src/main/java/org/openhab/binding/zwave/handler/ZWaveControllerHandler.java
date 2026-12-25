@@ -16,6 +16,7 @@ import static org.openhab.binding.zwave.ZWaveBindingConstants.*;
 import static org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.exceptionToLog;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.HashMap;
@@ -61,6 +62,8 @@ import org.openhab.core.thing.UID;
 import org.openhab.core.thing.binding.BaseBridgeHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -106,6 +109,7 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
     @Override
     public void initialize() {
         logger.debug("Initializing ZWave Controller {}.", getThing().getUID());
+        logBuildInfo();
 
         Object param;
         param = getConfig().get(CONFIGURATION_MASTER);
@@ -191,6 +195,21 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
 
         // We must set the state
         updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_OFFLINE, ZWaveBindingConstants.OFFLINE_CTLR_OFFLINE);
+    }
+
+    private void logBuildInfo() {
+        Bundle bundle = FrameworkUtil.getBundle(getClass());
+        if (bundle == null) {
+            return;
+        }
+        String lastModified = bundle.getHeaders().get("Bnd-LastModified");
+        String buildTime = lastModified;
+        try {
+            buildTime = Instant.ofEpochMilli(Long.parseLong(lastModified)).toString();
+        } catch (NumberFormatException e) {
+            // log the raw header value
+        }
+        logger.debug("ZWave binding version {} built {}", bundle.getVersion(), buildTime);
     }
 
     public ZWaveController getController() {
