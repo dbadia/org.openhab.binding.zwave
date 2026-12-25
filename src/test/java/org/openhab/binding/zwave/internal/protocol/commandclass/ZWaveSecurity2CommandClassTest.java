@@ -331,7 +331,7 @@ public class ZWaveSecurity2CommandClassTest {
         ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
                 .forClass(ZWaveCommandClassTransactionPayload.class);
         Mockito.verify(controller).enqueueNonce(sent.capture());
-        assertArrayEquals(HEX.parseHex("9f01"), sent.getValue().getPayloadBuffer());
+        assertNonceGet(sent.getValue().getPayloadBuffer());
     }
 
     /**
@@ -372,7 +372,7 @@ public class ZWaveSecurity2CommandClassTest {
         deviceSide.lastREISentToNode = REI.clone();
 
         assertFalse(controllerSide.isNonceAvailable());
-        assertArrayEquals(HEX.parseHex("9f01"), controllerSide.buildSecurityNonceGet().getPayloadBuffer());
+        assertNonceGet(controllerSide.buildSecurityNonceGet().getPayloadBuffer());
         controllerSide.handleNonceReport(new ZWaveCommandClassPayload(HEX.parseHex("9f020501" + HEX.formatHex(REI))),
                 0);
         assertTrue(controllerSide.isNonceAvailable());
@@ -411,7 +411,7 @@ public class ZWaveSecurity2CommandClassTest {
         ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
                 .forClass(ZWaveCommandClassTransactionPayload.class);
         Mockito.verify(controller).enqueueNonce(sent.capture());
-        assertArrayEquals(HEX.parseHex("9f01"), sent.getValue().getPayloadBuffer());
+        assertNonceGet(sent.getValue().getPayloadBuffer());
         assertTrue(s2.continueSecureInclusion.get());
 
         // A key which wasn't granted aborts the inclusion
@@ -439,6 +439,14 @@ public class ZWaveSecurity2CommandClassTest {
         assertFalse(s2.isNonceAvailable());
         assertEquals(List.of(ZWaveKeyType.S2_AUTHENTICATED), s2.candidateKeysForNewSpan());
         assertThrows(ZWaveCryptoException.class, () -> s2.ccmKeyFor(ZWaveKeyType.S2_TEMP));
+    }
+
+    /**
+     * CC:009F.01.01.11.001 NONCE_GET carries a sequence number
+     */
+    private static void assertNonceGet(byte[] payload) {
+        assertEquals(3, payload.length);
+        assertArrayEquals(HEX.parseHex("9f01"), java.util.Arrays.copyOf(payload, 2));
     }
 
     private static SecureRandom instantiateSpan(ZWaveKeyType keyType) throws Exception {

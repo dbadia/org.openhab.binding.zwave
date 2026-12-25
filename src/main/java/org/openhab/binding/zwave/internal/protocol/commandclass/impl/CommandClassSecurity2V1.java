@@ -236,14 +236,16 @@ public class CommandClassSecurity2V1 {
         return outputData.toByteArray();
     }
 
-    public static byte[] buildNonceGet(int nodeId) {
+    public static byte[] buildNonceGet(int nodeId, int sequenceNumber) {
         logger.trace("NODE {}: Creating command message NONCE_GET version 1", nodeId);
 
         ByteArrayOutputStream outputData = new ByteArrayOutputStream();
         outputData.write(COMMAND_CLASS_KEY);
         outputData.write(SECURITY_2_NONCE_GET);
+        // CC:009F.01.01.11.001 Sequence Number (1 byte)
+        outputData.write(sequenceNumber & 0xFF);
 
-        logger.debug("NODE {}: SECURITY_2_INC >> NONCE_GET", nodeId);
+        logger.debug("NODE {}: SECURITY_2_INC >> NONCE_GET sequenceNumber={}", nodeId, sequenceNumber & 0xFF);
         return outputData.toByteArray();
     }
 

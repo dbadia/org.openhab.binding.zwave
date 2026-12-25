@@ -664,7 +664,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     public ZWaveMessagePayloadTransaction buildSecurityNonceGet() {
         nonceGetOutstanding = true;
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildNonceGet(getNode().getNodeId()))
+                getNode().getNodeId(),
+                CommandClassSecurity2V1.buildNonceGet(getNode().getNodeId(), getAndIncrementOutboundSequenceNumber()))
                 .withExpectedResponseCommand(CommandClassSecurity2V1.SECURITY_2_NONCE_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
