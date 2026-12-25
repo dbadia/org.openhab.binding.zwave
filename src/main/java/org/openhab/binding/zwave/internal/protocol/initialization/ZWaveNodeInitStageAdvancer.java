@@ -303,7 +303,6 @@ public class ZWaveNodeInitStageAdvancer {
             if (timeout > 0 && System.nanoTime() - timerStart > timeout) {
                 logger.debug("NODE {}: timed out after {} / {}", node.getNodeId(), System.nanoTime() - timerStart,
                         timeout);
-                new Exception("debug timeout").printStackTrace(); // TODO: remoev
                 return false;
             }
 

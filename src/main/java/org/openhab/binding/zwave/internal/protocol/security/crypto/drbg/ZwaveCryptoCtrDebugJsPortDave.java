@@ -7,6 +7,9 @@ import java.util.Arrays;
 import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * a port of ctr-drbg.js v14.x by DeepSeek
  */
@@ -152,7 +155,9 @@ public class ZwaveCryptoCtrDebugJsPortDave implements ZwaveCryptoCtrDebugV14Inte
         return hexString.toString();
     }
 
+    private static final Logger logger = LoggerFactory.getLogger(ZwaveCryptoCtrDebugJsPortDave.class);
+
     public static void log(String message) {
-        System.out.println(message);
+        logger.debug("{}", message);
     }
 }

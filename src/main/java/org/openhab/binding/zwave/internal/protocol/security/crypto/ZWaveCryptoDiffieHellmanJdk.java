@@ -1,7 +1,5 @@
 package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
-import static org.openhab.binding.zwave.handler.ZWaveControllerHandler.asHex;
-
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -101,13 +99,6 @@ class ZWaveCryptoDiffieHellmanJdk implements ZWaveCryptoDiffieHellman {
         byte[] publicKeyEncoded = keyPair.getPublic().getEncoded();
         int rawPublicKeySize = ZWaveS2ECDHProfile.Curve25519.getPublicKeyLengthInBytes();
         int start = publicKeyEncoded.length - rawPublicKeySize;
-        byte[] publicKeyBytes2 = Arrays.copyOfRange(publicKeyEncoded, start, start + rawPublicKeySize);
-        // Another way
-        start = publicKeyEncoded.length - rawPublicKeySize;
-        byte[] publicKeyBytes = new byte[rawPublicKeySize];
-        System.arraycopy(publicKeyEncoded, start, publicKeyBytes, 0, rawPublicKeySize);
-        System.out.println(asHex(publicKeyBytes)); // TODO: DB delete
-        System.out.println(asHex(publicKeyBytes2));// TODO: DB delete
-        return publicKeyBytes;
+        return Arrays.copyOfRange(publicKeyEncoded, start, start + rawPublicKeySize);
     }
 }

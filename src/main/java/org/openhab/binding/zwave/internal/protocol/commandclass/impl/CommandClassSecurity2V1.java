@@ -502,28 +502,6 @@ public class CommandClassSecurity2V1 {
         return responseTable;
     }
 
-    // TODO: DB move this to a test case, test each enu
-    public static void main(String[] args) {
-        try {
-            // List list = parseBitMask((byte) 1, ZWaveS2ECDHProfile.class, ZWaveS2ECDHProfile.class);
-            byte multiByte = 65;
-            BitSet bitSet = BitSet.valueOf(new byte[] { multiByte });
-            boolean critical = bitSet.get(6);
-            boolean hasPlaintextExtension = bitSet.get(7); // More to follow
-            int typebyte = multiByte & 0x3F;
-            ZWaveS2EncapsulationExtensionType type = parse(typebyte);
-            System.out.println(type);
-            // byte check = 0;
-            // int here = check & 0x1;
-            // System.out.println(here == 1);
-            // List<ZWaveS2ECDHProfile> listEcdhProfileList = parseBitMask((byte) 255, ZWaveS2ECDHProfile.class,
-            // ZWaveS2ECDHProfile.class);
-            // System.out.println(listEcdhProfileList);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
     public static void writeBitmask(BitSet bitSet, ByteArrayOutputStream outputData) {
         byte[] bytes = bitSet.toByteArray();
         byte result = 0;

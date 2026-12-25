@@ -1,6 +1,5 @@
 package org.openhab.binding.zwave.internal.protocol.security.enums;
 
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -9,7 +8,6 @@ import java.util.List;
 
 import org.openhab.binding.zwave.ZWaveBindingConstants;
 import org.openhab.binding.zwave.handler.ZWaveControllerHandler;
-import org.openhab.binding.zwave.internal.protocol.SerialMessage;
 
 /**
  * from CC:009F.01.05.11.015
@@ -72,18 +70,6 @@ public enum ZWaveKeyType implements ZWaveS2BitmaskEnumType {
         // Always exclude the temp key
         copy.remove(ZWaveKeyType.S2_TEMP);
         return copy;
-    }
-
-    // TODO: delete
-    public static void main(String[] args) {
-        try {
-            byte[] bytes = ByteBuffer.allocate(2).putShort((short) 5).array();
-            System.out.println(SerialMessage.bb2hex(bytes));
-            System.out.println(valuesWeakestToStrongest(false));
-            System.out.println(valuesWeakestToStrongest(true));
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
     }
 
     @Override

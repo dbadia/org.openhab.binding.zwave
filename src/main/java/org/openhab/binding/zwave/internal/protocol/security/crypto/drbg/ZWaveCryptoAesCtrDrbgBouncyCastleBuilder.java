@@ -90,14 +90,4 @@ public class ZWaveCryptoAesCtrDrbgBouncyCastleBuilder implements ZWaveCryptoAesC
             };
         }
     }
-
-    // TODO: delete
-    public static void main(String[] args) {
-        try {
-            new ZWaveCryptoAesCtrDrbgBouncyCastleBuilder()
-                    .buildAesCounterModeDeterministicRandomNumberGenerator(new byte[16], new byte[0], true);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
 }

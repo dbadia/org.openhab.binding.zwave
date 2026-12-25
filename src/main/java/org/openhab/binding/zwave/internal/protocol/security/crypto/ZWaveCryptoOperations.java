@@ -8,7 +8,6 @@ import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.interfaces.XECPrivateKey;
 import java.util.Arrays;
-import java.util.BitSet;
 
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
@@ -290,26 +289,6 @@ public class ZWaveCryptoOperations {
             return e;
         } else {
             return null;
-        }
-    }
-
-    // TODO: DB delete
-    public static void main(String[] args) {
-        try {
-            BitSet bitSet = new BitSet(8); // All zeros
-            // Echo[0] - CC:009F.01.06.11.00D The including node MUST set this flag to ‘0’.
-            // bitSet.flip(0, 7);
-            // Request CSA[1] - we don't support this, so set to zero
-            bitSet.set(7);
-            byte[] bytes = bitSet.toByteArray();
-            System.out.print(bitSet.size() + "  " + bytes.length);
-            if (bytes.length == 0) {
-                System.out.print(" 0");
-            } else {
-                System.out.print(" " + bytes[0]);
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
         }
     }
 }
