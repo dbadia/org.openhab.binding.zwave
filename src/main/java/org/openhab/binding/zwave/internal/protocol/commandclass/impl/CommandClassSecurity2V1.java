@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import org.openhab.binding.zwave.internal.protocol.SerialMessage;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass;
@@ -64,6 +65,8 @@ public class CommandClassSecurity2V1 {
     public final static int SECURITY_2_NETWORK_KEY_REPORT = 0x0A;
     public final static int SECURITY_2_NETWORK_KEY_VERIFY = 0x0B;
     public static final int SECURITY_2_TRANSFER_END = 0x0C;
+    public static final int SECURITY_2_COMMANDS_SUPPORTED_GET = 0x0D;
+    public static final int SECURITY_2_COMMANDS_SUPPORTED_REPORT = 0x0E;
 
     public static final int NONCE_LENGTH_BYTES = 16;
 
@@ -234,6 +237,32 @@ public class CommandClassSecurity2V1 {
                 bitmask.get(0), ourPublicKeyBytes.length);
 
         return outputData.toByteArray();
+    }
+
+    public static byte[] buildCommandsSupportedGet(int nodeId) {
+        logger.debug("NODE {}: Creating command message SECURITY_2_COMMANDS_SUPPORTED_GET version 1", nodeId);
+        return new byte[] { (byte) COMMAND_CLASS_KEY, (byte) SECURITY_2_COMMANDS_SUPPORTED_GET };
+    }
+
+    /**
+     * The report lists the command classes supported with the security class used to send the report. Extended command
+     * classes (0xF1-0xFF) take 2 bytes and are skipped
+     *
+     * @return the command class keys
+     */
+    public static List<Integer> parseCommandsSupportedReport(int nodeId, byte[] payload) {
+        List<Integer> commandClasses = new ArrayList<>();
+        for (int i = 2; i < payload.length; i++) {
+            int commandClassKey = payload[i] & 0xFF;
+            if (commandClassKey >= 0xF1) {
+                i++;
+                continue;
+            }
+            commandClasses.add(commandClassKey);
+        }
+        logger.debug("NODE {}: SECURITY_2 << COMMANDS_SUPPORTED_REPORT commandClasses={}", nodeId,
+                commandClasses.stream().map(c -> String.format("0x%02X", c)).collect(Collectors.toList()));
+        return commandClasses;
     }
 
     public static byte[] buildNonceGet(int nodeId, int sequenceNumber) {

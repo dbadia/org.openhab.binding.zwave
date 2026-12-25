@@ -1256,6 +1256,44 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      * failed. See CC:009F.01.00.11.06C
      */
     @SuppressWarnings("unchecked")
+    public ZWaveCommandClassTransactionPayload getSecurityCommandsSupportedMessage() {
+        ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
+                getNode().getNodeId(), CommandClassSecurity2V1.buildCommandsSupportedGet(getNode().getNodeId()))
+                .withExpectedResponseCommand(CommandClassSecurity2V1.SECURITY_2_COMMANDS_SUPPORTED_REPORT)
+                .withPriority(TransactionPriority.Immediate).build();
+        payload.setRequiresSecurity();
+        return payload;
+    }
+
+    /**
+     * Command classes in this report are only supported using S2 encapsulation
+     */
+    @ZWaveResponseHandler(id = CommandClassSecurity2V1.SECURITY_2_COMMANDS_SUPPORTED_REPORT, name = "SECURITY_2_COMMANDS_SUPPORTED_REPORT")
+    public void handleCommandsSupportedReport(ZWaveCommandClassPayload payload, int endpoint) {
+        for (Integer secureClassKey : CommandClassSecurity2V1.parseCommandsSupportedReport(getNode().getNodeId(),
+                payload.getPayloadBuffer())) {
+            CommandClass commandClass = CommandClass.getCommandClass(secureClassKey);
+            if (commandClass == null) {
+                logger.debug("NODE {}: Command class 0x{} is not known.", getNode().getNodeId(),
+                        String.format("%02X", secureClassKey));
+                continue;
+            }
+            if (commandClass == CommandClass.COMMAND_CLASS_MARK) {
+                break;
+            }
+
+            getNode().getEndpoint(0).addSecureCommandClass(commandClass);
+            if (getNode().getEndpoint(0).getCommandClass(commandClass) == null) {
+                ZWaveCommandClass zwaveCommandClass = ZWaveCommandClass.getInstance(secureClassKey, getNode(),
+                        getController());
+                if (zwaveCommandClass != null) {
+                    logger.debug("NODE {}: Adding SECURE command class {}.", getNode().getNodeId(), commandClass);
+                    getNode().getEndpoint(0).addCommandClass(zwaveCommandClass);
+                }
+            }
+        }
+    }
+
     @ZWaveResponseHandler(id = CommandClassSecurity2V1.SECURITY_2_TRANSFER_END, name = "SECURITY_2_TRANSFER_END")
     public void handleSecurity2TransferEnd(ZWaveCommandClassPayload payload, int endpoint) {
         if (performingSecureInclusion.get() == false) {

@@ -420,6 +420,13 @@ public class ZWaveSecurity2CommandClassTest {
     }
 
     @Test
+    public void testCommandsSupportedReport() {
+        assertArrayEquals(HEX.parseHex("9f0d"), buildCommandsSupportedGet(8));
+        // Extended command class F1 00 is skipped
+        assertEquals(List.of(0x72, 0x86, 0x5e), parseCommandsSupportedReport(8, HEX.parseHex("9f0e7286f1005e")));
+    }
+
+    @Test
     public void testCompleteSecureInclusionDiscardsTempKeys() throws Exception {
         ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
         s2.setNetworkKeys(CryptoInitTestHelper.keys);

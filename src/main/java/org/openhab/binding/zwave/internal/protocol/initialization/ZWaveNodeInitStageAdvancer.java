@@ -1045,7 +1045,14 @@ public class ZWaveNodeInitStageAdvancer {
 
                 controller.notifyEventListeners(
                         new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeComplete, node.getNodeId()));
-                logger.error("NODE {}: SECURITY_2_INC State=COMPLETE", node.getNodeId());
+                logger.info("NODE {}: SECURITY_2_INC State=COMPLETE", node.getNodeId());
+                if (initRunning == false) {
+                    return;
+                }
+
+                // Learn which command classes MUST be sent with S2 encapsulation
+                logger.debug("NODE {}: SECURITY_2_INC State=GET_SECURE_SUPPORTED", node.getNodeId());
+                processTransaction(security2CommandClass.getSecurityCommandsSupportedMessage());
 
             } else {
                 logger.error("NODE {}: SECURITY_2_INC State=TOO_LONG", node.getNodeId()); // TODO: DB TOO_LONG?
