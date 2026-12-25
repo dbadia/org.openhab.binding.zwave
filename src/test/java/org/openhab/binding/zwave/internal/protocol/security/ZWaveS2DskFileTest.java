@@ -130,6 +130,20 @@ public class ZWaveS2DskFileTest {
     }
 
     @Test
+    public void testCreateIfMissing() throws Exception {
+        Path path = tempDir.resolve("tmp").resolve(ZWaveS2DskFile.FILE_NAME);
+        ZWaveS2DskFile file = new ZWaveS2DskFile(path);
+        file.createIfMissing();
+        assertTrue(Files.exists(path));
+        assertTrue(Files.readAllLines(path).stream().allMatch(l -> l.isEmpty() || l.startsWith("#")));
+        assertTrue(file.readEntries(2).isEmpty());
+
+        Files.write(path, List.of(DSK), StandardCharsets.UTF_8);
+        file.createIfMissing();
+        assertEquals(List.of(DSK), Files.readAllLines(path));
+    }
+
+    @Test
     public void testFormatDsk() {
         byte[] key = obfuscatedPublicKey(DSK_BYTES);
         assertEquals("xxxxx-23669-20938-46346-33746-07431-56634-46845", ZWaveS2DskFile.formatDsk(key, true));

@@ -48,6 +48,29 @@ public class ZWaveS2DskFile {
     private static final int PIN_LENGTH_BYTES = 2;
     private static final int DIGITS_PER_GROUP = 5;
     private static final Object FILE_LOCK = new Object();
+    // @formatter:off
+    private static final List<String> USAGE_COMMENTS = List.of(
+            "# Z-Wave S2 device DSKs, used to securely include devices that request the S2 Authenticated or S2",
+            "# Access Control security class (e.g. locks and garage door openers).",
+            "#",
+            "# Before starting inclusion, add the DSK of each device to be included, one device per line, in one",
+            "# of these formats:",
+            "#",
+            "# 1. The full DSK (recommended): the 40 digit number printed on the device label, usually under the",
+            "#    QR code. Write it as 8 groups of 5 digits, with or without dashes:",
+            "#      34028-23669-20938-46346-33746-07431-56634-46845",
+            "#      3402823669209384634633746074315663446845",
+            "#    Several devices can be listed, the entry matching the device being included is used.",
+            "#",
+            "# 2. The PIN only: the first 5 digits of the DSK, often printed separately or underlined:",
+            "#      34028",
+            "#    Only one PIN may be listed, as a PIN can't be matched to a device. The device's full DSK is",
+            "#    logged at INFO during inclusion so it can be checked against the label.",
+            "#",
+            "# Lines starting with # are ignored. The entry used is removed from this file once inclusion",
+            "# completes. If there are no entries, devices are included with S2 Unauthenticated if they support it.",
+            "");
+    // @formatter:on
 
     /**
      * A single valid entry from the file
@@ -92,6 +115,24 @@ public class ZWaveS2DskFile {
 
     public Path getPath() {
         return path;
+    }
+
+    /**
+     * Creates the file with usage comments if it doesn't exist
+     */
+    public void createIfMissing() {
+        synchronized (FILE_LOCK) {
+            if (Files.exists(path)) {
+                return;
+            }
+            try {
+                Files.createDirectories(path.getParent());
+                Files.write(path, USAGE_COMMENTS, StandardCharsets.UTF_8);
+                logger.info("Created S2 DSK file {}", path);
+            } catch (IOException e) {
+                logger.error("Error creating S2 DSK file {}: {}", path, e.getMessage());
+            }
+        }
     }
 
     /**

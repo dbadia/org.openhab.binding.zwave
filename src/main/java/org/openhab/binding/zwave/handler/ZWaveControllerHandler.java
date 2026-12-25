@@ -45,6 +45,7 @@ import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity0Co
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveNetworkEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveNetworkStateEvent;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperationsFactory;
@@ -177,6 +178,9 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
             Thread cryptoInitThread = new CryptoInitThread(networkSecurityKeys);
             cryptoInitThread.start();
         }
+
+        // Create the file the user adds S2 device DSKs to before inclusion
+        new ZWaveS2DskFile().createIfMissing();
 
         param = getConfig().get(CONFIGURATION_HEALTIME);
         if (param instanceof BigDecimal) {
@@ -696,7 +700,6 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime));
             return keyBytes;
         }
-
     }
 
     public static String asHex(byte[] keyBytes) {
