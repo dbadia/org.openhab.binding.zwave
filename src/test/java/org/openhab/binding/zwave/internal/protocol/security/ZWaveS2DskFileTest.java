@@ -119,6 +119,38 @@ public class ZWaveS2DskFileTest {
         assertNull(ZWaveS2DskFile.findMatch(List.of(), key));
     }
 
+    private static final String QR = "900134170003456830452308791501671993547488559311424600100409701792022000789174791233712803";
+    private static final String QR_DSK = "45683-04523-08791-50167-19935-47488-55931-14246";
+
+    @Test
+    public void testParseQrCode() {
+        ZWaveS2DskFile.Entry entry = ZWaveS2DskFile.parseEntry(QR);
+        assertNotNull(entry);
+        assertFalse(entry.isPinOnly());
+        assertArrayEquals(ZWaveS2DskFile.parseEntry(QR_DSK).getDskBytes(), entry.getDskBytes());
+        assertArrayEquals(HEX.parseHex("b273"), entry.getPinBytes());
+
+        // QR code without the optional TLV blocks
+        assertArrayEquals(entry.getDskBytes(),
+                ZWaveS2DskFile.parseEntry("9001" + "06725" + QR.substring(9, 52)).getDskBytes());
+        // wrong checksum
+        assertNull(ZWaveS2DskFile.parseEntry(QR.replace("9001341700", "9001341710")));
+        // corrupted data
+        assertNull(ZWaveS2DskFile.parseEntry(QR.substring(0, QR.length() - 1) + "4"));
+    }
+
+    @Test
+    public void testRemoveQrCode() throws Exception {
+        Path path = writeFile(OTHER_DSK, QR);
+        ZWaveS2DskFile file = new ZWaveS2DskFile(path);
+        List<ZWaveS2DskFile.Entry> entries = file.readEntries(2);
+        byte[] key = obfuscatedPublicKey(ZWaveS2DskFile.parseEntry(QR_DSK).getDskBytes());
+        ZWaveS2DskFile.Entry match = ZWaveS2DskFile.findMatch(entries, key);
+        assertNotNull(match);
+        file.remove(match, 2);
+        assertEquals(List.of(OTHER_DSK), Files.readAllLines(path));
+    }
+
     @Test
     public void testRemoveKeepsOtherLines() throws Exception {
         Path path = writeFile("# my devices", OTHER_DSK, DSK.replace("-", ""), "45683");

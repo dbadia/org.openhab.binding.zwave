@@ -18,6 +18,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -36,6 +38,7 @@ import org.slf4j.LoggerFactory;
  * <ul>
  * <li>the full DSK: 8 groups of 5 digits, with or without dashes, e.g. 34028-23669-20938-46346-33746-07431-56634-46845
  * <li>the PIN only: the first group of 5 digits of the DSK, e.g. 34028
+ * <li>the text of the device's S2/SmartStart QR code, 90 followed by at least 50 digits. Only the DSK is used
  * </ul>
  * Each group of 5 digits is the decimal value of 2 bytes of the DSK (CC:009F.01.00.11.0A7, 3.6.6.2). The DSK is the
  * first 16 bytes of the node's public key. The entry used to include a node is removed once inclusion completes.
@@ -47,6 +50,11 @@ public class ZWaveS2DskFile {
     private static final int DSK_LENGTH_BYTES = 16;
     private static final int PIN_LENGTH_BYTES = 2;
     private static final int DIGITS_PER_GROUP = 5;
+    private static final String QR_LEAD_IN = "90";
+    private static final int QR_CHECKSUM_OFFSET = 4;
+    private static final int QR_CHECKSUMMED_DATA_OFFSET = 9;
+    private static final int QR_DSK_OFFSET = 12;
+    private static final int QR_DSK_DIGITS = DSK_LENGTH_BYTES / 2 * DIGITS_PER_GROUP;
     private static final Object FILE_LOCK = new Object();
     // @formatter:off
     private static final List<String> USAGE_COMMENTS = List.of(
@@ -66,6 +74,10 @@ public class ZWaveS2DskFile {
             "#      34028",
             "#    Only one PIN may be listed, as a PIN can't be matched to a device. The device's full DSK is",
             "#    logged at INFO during inclusion so it can be checked against the label.",
+            "#",
+            "# 3. The text of the device's QR code: a long number starting with 90, as read by a QR code scanner",
+            "#    app. The DSK is taken from it:",
+            "#      900134170003456830452308791501671993547488559311424600100409701792022000789174791233712803",
             "#",
             "# Lines starting with # are ignored. The entry used is removed from this file once inclusion",
             "# completes. If there are no entries, devices are included with S2 Unauthenticated if they support it.",
@@ -169,14 +181,45 @@ public class ZWaveS2DskFile {
     }
 
     /**
-     * @param line a full DSK (40 digits) or PIN (5 digits), dashes and whitespace are ignored
-     * @return the parsed entry, or null if the line is not a valid DSK or PIN
+     * @param line a full DSK (40 digits), PIN (5 digits) or QR code text, dashes and whitespace are ignored
+     * @return the parsed entry, or null if the line is not a valid DSK, PIN or QR code
      */
     public static Entry parseEntry(String line) {
         String digits = line.replaceAll("[\\s-]", "");
         if (!digits.matches("[0-9]+")) {
             return null;
         }
+        String dskDigits = digits;
+        if (digits.startsWith(QR_LEAD_IN) && digits.length() >= QR_DSK_OFFSET + QR_DSK_DIGITS) {
+            if (!isQrChecksumValid(digits)) {
+                return null;
+            }
+            dskDigits = digits.substring(QR_DSK_OFFSET, QR_DSK_OFFSET + QR_DSK_DIGITS);
+        }
+        byte[] bytes = parseGroups(dskDigits);
+        return bytes == null ? null : new Entry(digits, bytes);
+    }
+
+    /**
+     * The QR code checksum is the first 2 bytes of the SHA-1 hash of the text following the checksum, as 5 digits
+     * (Node Provisioning QR Code Format, SDS13937)
+     */
+    private static boolean isQrChecksumValid(String qrDigits) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-1")
+                    .digest(qrDigits.substring(QR_CHECKSUMMED_DATA_OFFSET).getBytes(StandardCharsets.US_ASCII));
+            int checksum = ((hash[0] & 0xFF) << 8) | (hash[1] & 0xFF);
+            return Integer.parseInt(qrDigits.substring(QR_CHECKSUM_OFFSET, QR_CHECKSUMMED_DATA_OFFSET)) == checksum;
+        } catch (NoSuchAlgorithmException e) {
+            logger.error("SECURITY_2_INC SHA-1 not available to check QR code: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * @return the bytes of a DSK (8 groups) or PIN (1 group) of 5 digits, or null if invalid
+     */
+    private static byte[] parseGroups(String digits) {
         int numberOfGroups = digits.length() / DIGITS_PER_GROUP;
         if (digits.length() % DIGITS_PER_GROUP != 0
                 || (numberOfGroups * 2 != DSK_LENGTH_BYTES && numberOfGroups * 2 != PIN_LENGTH_BYTES)) {
@@ -191,7 +234,7 @@ public class ZWaveS2DskFile {
             bytes[group * 2] = (byte) (value >> 8);
             bytes[group * 2 + 1] = (byte) value;
         }
-        return new Entry(digits, bytes);
+        return bytes;
     }
 
     /**
