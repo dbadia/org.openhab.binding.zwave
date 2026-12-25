@@ -279,7 +279,9 @@ public abstract class ZWaveCommandClass {
                         getCommandClass(), getVersion(), commands.get(payload.getCommandClassCommand()).name,
                         SerialMessage.bb2hex(payload.getPayloadBuffer()));
             } else {
-                logger.error("NODE {}: Error processing {} V{} {}", getNode().getNodeId(), getCommandClass(),
+                logger.error("NODE {}: Error processing {} V{} {}: {}", getNode().getNodeId(), getCommandClass(),
+                        getVersion(), commands.get(payload.getCommandClassCommand()).name, e.getCause().toString());
+                logger.debug("NODE {}: Exception processing {} V{} {}", getNode().getNodeId(), getCommandClass(),
                         getVersion(), commands.get(payload.getCommandClassCommand()).name, e.getCause());
             }
         } catch (IllegalAccessException | IllegalArgumentException e) {
