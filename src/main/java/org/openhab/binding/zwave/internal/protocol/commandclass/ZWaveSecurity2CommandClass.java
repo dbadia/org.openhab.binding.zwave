@@ -167,6 +167,13 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     @XStreamOmitField
     private ZWaveKexData kexReportDataFromNode;
 
+    /**
+     * The KEX_REPORT received from the node in step 3, kept until inclusion completes so it can be echoed in step 18.
+     * Unlike {@link #kexReportDataFromNode}, this is not cleared by {@link #waitForKexReportFromNode}
+     */
+    @XStreamOmitField
+    private ZWaveKexData kexReportReceivedFromNode;
+
     @XStreamOmitField
     private byte[] deviceEcdhPublicKeyBytes;
 
@@ -684,6 +691,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     public void completeSecureInclusion() {
         tempAesCcmKey = null;
         tempPersonalizationString = null;
+        kexReportReceivedFromNode = null;
         pairingKeyInUse = ZWaveKeyType.S2_TEMP;
         // The SPAN is bound to the temporary key, a new one is needed for the permanent key
         spanStorage.invalidate();
@@ -880,6 +888,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         }
         synchronized (kexDataLock) {
             this.kexReportDataFromNode = currentKexReportData;
+            this.kexReportReceivedFromNode = currentKexReportData;
             kexDataLock.notifyAll();
         }
         // ZWaveNodeInitStageAdvancer will decide which keys to grant and trigger a send of KEX_SET
@@ -1086,13 +1095,19 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
 
-        // Reply with the Kex Report
-        getController().enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                CommandClassSecurity2V1.buildKexReport(getNode().getNodeId(), kexReportDataFromNode))
-                .withPriority(TransactionPriority.Immediate).build());
-        synchronized (timestampOfLastResponseQueued) {
-            timestampOfLastResponseQueued.notify();
+        if (kexReportReceivedFromNode == null) {
+            logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_REPORT_NOT_RECEIVED cannot echo KEX_REPORT",
+                    getNode().getNodeId());
+            continueSecureInclusion.set(false);
+            return;
         }
+
+        // Step 18. A->B : KEX Report (echo) : The KEX Report received from Node B in step 3 is confirmed via the
+        // temporary secure channel
+        getController().enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
+                CommandClassSecurity2V1.buildKexReport(getNode().getNodeId(), kexReportReceivedFromNode))
+                .withPriority(TransactionPriority.Immediate).build());
+        updateLastResponseQueuedAt(CommandClassSecurity2V1.KEX_REPORT);
     }
 
     /**

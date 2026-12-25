@@ -981,21 +981,7 @@ public class ZWaveNodeInitStageAdvancer {
                 // --> confirmation is performed in ZWaveSecurity2CommandClass#handleKexSet
 
                 // Step 18. A->B : KEX Report (echo)
-                // --> send in ZWaveSecurity2CommandClass#handleKexSet
-                ZWaveKexData kexReportDataEncapsulated = security2CommandClass
-                        .waitForKexReportFromNode(TimeUnit.NANOSECONDS, INCLUSION_TIMER_20_SEC_NANOS);
-
-                // Did we receive Step 17 S2_MSG_ENCAP -> KEX_SET(Echo=1, granted keys) and reply with Step 18
-                // S2_MSG_ENCAP -> KEX_REPORT(Echo=1, requested keys) ?
-                if (security2CommandClass.waitForResponseToQueue(CommandClassSecurity2V1.KEX_REPORT) == false) {
-                    security2TimeoutOccurred("E(KEX_SET)");
-                    node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
-                    return;
-                }
-
-                if (shouldContinueS2Pairing(security2CommandClass) == false) {
-                    return;
-                }
+                // --> send in ZWaveSecurity2CommandClass#handleKexSet, the wait for it to be queued is above
 
                 // Authentication has been completed, and network key exchange begins. Steps 20 through 29 MUST be
                 // repeated for each network key Node A has granted. Key Exchange MUST follow the order described in

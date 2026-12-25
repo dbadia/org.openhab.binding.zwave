@@ -18,6 +18,7 @@ import java.security.SecureRandom;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -26,20 +27,25 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.openhab.binding.zwave.internal.protocol.ZWaveCommandClassPayload;
 import org.openhab.binding.zwave.internal.protocol.ZWaveController;
 import org.openhab.binding.zwave.internal.protocol.ZWaveEndpoint;
 import org.openhab.binding.zwave.internal.protocol.ZWaveNode;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
+import org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClassSecurity2V1;
 import org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClassSecurityV1;
 import org.openhab.binding.zwave.internal.protocol.initialization.InitializationTestHelper;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTestHelper;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.NetworkKeyExpansion;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperationsFactory;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2EncapsulationExtensionType;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2KexScheme;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 
 public class ZWaveSecurity2CommandClassTest {
@@ -256,6 +262,38 @@ public class ZWaveSecurity2CommandClassTest {
         assertNull(controllerSide.decapsulateSecurityMessage(encapsulated));
         Mockito.verify(controller, Mockito.times(3)).enqueueNonce(Mockito.any());
         assertFalse(controllerSide.continueSecureInclusion.get());
+    }
+
+    /**
+     * Steps 3, 5, 16 and 18: the KEX_REPORT echo must still be sent after the advancer consumed the KEX_REPORT
+     */
+    @Test
+    public void testKexSetEchoIsAnsweredWithKexReportEcho() throws Exception {
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node.getNodeId()).thenReturn(0x04);
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x01);
+        ZWaveSecurity2CommandClass s2 = new ZWaveSecurity2CommandClass(node, controller,
+                Mockito.mock(ZWaveEndpoint.class));
+        s2.setIsPairing(true);
+
+        // Step 3: KEX_REPORT requesting S2 Unauthenticated and S2 Authenticated
+        s2.handleSecurity2KexReport(new ZWaveCommandClassPayload(HEX.parseHex("9f0500020103")), 0);
+        assertNotNull(s2.waitForKexReportFromNode(TimeUnit.SECONDS, 1));
+
+        // Step 5: KEX_SET granting S2 Unauthenticated
+        s2.buildKexSetMessageForInitialKeyExchange(new ZWaveKexData(false, ZWaveS2KexScheme._1,
+                ZWaveS2ECDHProfile.Curve25519, List.of(ZWaveKeyType.S2_UNAUTHENTICATED)));
+
+        // Step 16: KEX_SET echo, step 18 KEX_REPORT echo must be queued
+        s2.handleKexSet(new ZWaveCommandClassPayload(HEX.parseHex("9f0601020101")), 0);
+        ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
+                .forClass(ZWaveCommandClassTransactionPayload.class);
+        Mockito.verify(controller).enqueueNonce(sent.capture());
+        assertArrayEquals(HEX.parseHex("9f0501020103"), sent.getValue().getPayloadBuffer());
+        assertTrue(s2.waitForResponseToQueue(CommandClassSecurity2V1.KEX_REPORT));
+        assertTrue(s2.continueSecureInclusion.get());
     }
 
     @Test
