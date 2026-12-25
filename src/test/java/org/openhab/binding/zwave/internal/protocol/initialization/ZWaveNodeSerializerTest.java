@@ -207,7 +207,7 @@ public class ZWaveNodeSerializerTest {
 
     @Test
     public void testS2StateRestoredFromFile() {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = createInitializedNode(0, 0);
         ZWaveSecurity2CommandClass security2 = new ZWaveSecurity2CommandClass(node, null, null);
         node.getEndpoint(0).addCommandClass(security2);

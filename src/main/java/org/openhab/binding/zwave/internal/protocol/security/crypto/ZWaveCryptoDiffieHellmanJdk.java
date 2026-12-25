@@ -15,7 +15,6 @@ import java.util.HexFormat;
 
 import javax.crypto.KeyAgreement;
 
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoDiffieHellman;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
 
 /**
@@ -25,7 +24,7 @@ import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHPro
  * @author Dave Badia
  *
  */
-class ZWaveCryptoDiffieHellmanJdk implements ZWaveCryptoDiffieHellman {
+class ZWaveCryptoDiffieHellmanJdk {
     /**
      * X25519 actually seems like a better fix as it's definition is 'Generates keypairs for Diffie-Hellman key
      * agreement with Curve25519 as defined in RFC 7748.'
@@ -43,7 +42,6 @@ class ZWaveCryptoDiffieHellmanJdk implements ZWaveCryptoDiffieHellman {
      * {@inheritDoc}
      *
      */
-    @Override
     public byte[] executeDiffieHellmanKeyAgreement(PrivateKey ourPrivateKey, byte[] devicePublicKeyBytes,
             SecureRandom entrophySource) throws ZWaveCryptoException {
         try {
@@ -76,7 +74,6 @@ class ZWaveCryptoDiffieHellmanJdk implements ZWaveCryptoDiffieHellman {
         return pub1;
     }
 
-    @Override
     public KeyPair generateECDHKeyPairAccordingToZwaveSpec(SecureRandom entrophySource) throws ZWaveCryptoException {
         try {
             KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("X25519");
@@ -87,7 +84,6 @@ class ZWaveCryptoDiffieHellmanJdk implements ZWaveCryptoDiffieHellman {
         }
     }
 
-    @Override
     public byte[] extractPublicKeyBytes(KeyPair keyPair) {
         // Proper way is the parse the X509, but this uses the BC API direct
         // ASN1Sequence sequence = ASN1Sequence.getInstance(ourPk);

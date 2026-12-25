@@ -16,9 +16,6 @@ import javax.crypto.spec.SecretKeySpec;
 import org.apache.commons.lang3.ArrayUtils;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesAeadCcm;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesCtrDrbg;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoDiffieHellman;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,11 +66,11 @@ public class ZWaveCryptoOperations {
      */
     private final ZWaveSecurityNetworkKeys networkSecurityKeys;
 
-    private final ZWaveCryptoAesAeadCcm aeadCcmProvider;
+    private final ZWaveCryptoAesAeadCcmBouncyCastle aeadCcmProvider;
 
-    private final ZWaveCryptoAesCtrDrbg ctrDrbgProvider;
+    private final ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider;
 
-    private final ZWaveCryptoDiffieHellman diffieHellmanProvider;
+    private final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider;
 
     /**
      * CC:009F.01.00.11.015 The PRNG MUST be used for:
@@ -97,8 +94,9 @@ public class ZWaveCryptoOperations {
         Arrays.fill(CKDF_NETWORK_KEY_EXPAND_CONSTANT, aByte);
     }
 
-    protected ZWaveCryptoOperations(ZWaveSecurityNetworkKeys networkSecurityKeys, ZWaveCryptoAesAeadCcm aeadCcmProvider,
-            ZWaveCryptoAesCtrDrbg ctrDrbgProvider, ZWaveCryptoDiffieHellman diffieHellmanProvider, SecureRandom prng) {
+    protected ZWaveCryptoOperations(ZWaveSecurityNetworkKeys networkSecurityKeys,
+            ZWaveCryptoAesAeadCcmBouncyCastle aeadCcmProvider, ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider,
+            ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider, SecureRandom prng) {
         super();
         this.networkSecurityKeys = networkSecurityKeys;
         this.aeadCcmProvider = aeadCcmProvider;

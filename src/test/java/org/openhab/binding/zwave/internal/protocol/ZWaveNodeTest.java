@@ -106,7 +106,7 @@ public class ZWaveNodeTest {
 
     @Test
     public void testS2IncludedNodeEncryptsAllCommands() {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = new ZWaveNode(1, 2, null);
         ZWaveSecurity2CommandClass security2 = new ZWaveSecurity2CommandClass(node, null, null);
         node.addCommandClass(security2);

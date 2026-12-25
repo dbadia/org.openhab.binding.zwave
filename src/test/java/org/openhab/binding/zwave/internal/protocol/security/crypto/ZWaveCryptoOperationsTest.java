@@ -16,7 +16,7 @@ public class ZWaveCryptoOperationsTest {
 
     @BeforeAll
     public static void beforeAll() {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
     }
 
     @Test

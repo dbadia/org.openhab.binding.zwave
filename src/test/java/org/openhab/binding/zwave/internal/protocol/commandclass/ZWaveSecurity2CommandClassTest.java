@@ -122,7 +122,7 @@ public class ZWaveSecurity2CommandClassTest {
               // bouncy castle classes are invoked :(
     @Test
     public void testSecureInclusion() throws Exception {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         // Mocks
         byte nodeId = 0x01;
         byte[] payload = { nodeId, 2, (byte) CommandClass.COMMAND_CLASS_SECURITY.getKey(),
@@ -226,7 +226,7 @@ public class ZWaveSecurity2CommandClassTest {
 
     @Test
     public void testDecryptionFailureResyncsSpanThenGivesUp() throws Exception {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = Mockito.mock(ZWaveNode.class);
         Mockito.when(node.getNodeId()).thenReturn(0x01);
         ZWaveController controller = Mockito.mock(ZWaveController.class);
@@ -270,7 +270,7 @@ public class ZWaveSecurity2CommandClassTest {
      */
     @Test
     public void testKexSetEchoIsAnsweredWithEncryptedKexReportEcho() throws Exception {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = Mockito.mock(ZWaveNode.class);
         Mockito.when(node.getNodeId()).thenReturn(0x01);
         ZWaveController controller = Mockito.mock(ZWaveController.class);
@@ -316,7 +316,7 @@ public class ZWaveSecurity2CommandClassTest {
      */
     @Test
     public void testTransferEndWithoutSpanSendsNonceGet() throws Exception {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = Mockito.mock(ZWaveNode.class);
         Mockito.when(node.getNodeId()).thenReturn(0x01);
         ZWaveController controller = Mockito.mock(ZWaveController.class);
@@ -357,7 +357,7 @@ public class ZWaveSecurity2CommandClassTest {
      */
     @Test
     public void testSolicitedNonceReportEstablishesSpanForNextTransaction() throws Exception {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = Mockito.mock(ZWaveNode.class);
         Mockito.when(node.getNodeId()).thenReturn(0x01);
         ZWaveController controller = Mockito.mock(ZWaveController.class);
@@ -394,7 +394,7 @@ public class ZWaveSecurity2CommandClassTest {
         assertEquals(List.of(ZWaveKeyType.S2_UNAUTHENTICATED),
                 parseNetworkKeyGet(6, HEX.parseHex("9f0901")).get("REQUESTED_KEYS"));
 
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         ZWaveNode node = Mockito.mock(ZWaveNode.class);
         Mockito.when(node.getNodeId()).thenReturn(0x06);
         ZWaveController controller = Mockito.mock(ZWaveController.class);
@@ -482,7 +482,7 @@ public class ZWaveSecurity2CommandClassTest {
     }
 
     private static ZWaveSecurity2CommandClass buildZWaveSecurity2CommandClass() {
-        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        CryptoInitTestHelper.initCryptoForTesting();
         // Mocks
         byte nodeId = 0x01;
         byte[] payload = { nodeId, 2, (byte) CommandClass.COMMAND_CLASS_SECURITY.getKey(),

@@ -5,7 +5,6 @@ import java.security.SecureRandom;
 import java.security.SecureRandomSpi;
 
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesCtrDrbg;
 
 /**
  * AES-128 CTR_DRBG with no derivation function and no reseed counter. Used for both the PRNG (CC:009F.01.00.11.016,
@@ -14,12 +13,11 @@ import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZW
  *
  * @author Dave Badia
  */
-public class ZWaveCryptoAesCtrDrbgImpl implements ZWaveCryptoAesCtrDrbg {
+public class ZWaveCryptoAesCtrDrbgImpl {
     private static final int AES_128_BITS = 128;
     static final int SEED_LENGTH_BYTES = 32;
     private static final byte[] ZERO_PERSONALIZATION_STRING = new byte[SEED_LENGTH_BYTES];
 
-    @Override
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(byte[] entrophyBytes,
             byte[] personalizationString, boolean makePredictionResistant) throws ZWaveCryptoException {
         if (makePredictionResistant) {
@@ -28,7 +26,6 @@ public class ZWaveCryptoAesCtrDrbgImpl implements ZWaveCryptoAesCtrDrbg {
         return build(entrophyBytes, personalizationString, null);
     }
 
-    @Override
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(SecureRandom entropyRandom,
             boolean makePredictionResistant) throws ZWaveCryptoException {
         byte[] entropy = new byte[SEED_LENGTH_BYTES];

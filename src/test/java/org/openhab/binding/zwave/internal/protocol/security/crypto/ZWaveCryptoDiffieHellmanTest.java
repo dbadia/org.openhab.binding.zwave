@@ -12,7 +12,6 @@ import java.security.spec.NamedParameterSpec;
 import javax.crypto.KeyAgreement;
 
 import org.junit.jupiter.api.Test;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoDiffieHellman;
 
 public class ZWaveCryptoDiffieHellmanTest {
     private static final String ALGORITHM = "X25519";
@@ -32,7 +31,7 @@ public class ZWaveCryptoDiffieHellmanTest {
         assertEquals(generated1, generated2);
 
         // Now do the same from 32 bytes
-        ZWaveCryptoDiffieHellman diffieHellman = new ZWaveCryptoDiffieHellmanJdk();
+        ZWaveCryptoDiffieHellmanJdk diffieHellman = new ZWaveCryptoDiffieHellmanJdk();
         byte[] devicePublicKeyBytes32 = diffieHellman.extractPublicKeyBytes(deviceKeyPair);
         assertEquals(32, devicePublicKeyBytes32.length);
         String generated3 = asHex(

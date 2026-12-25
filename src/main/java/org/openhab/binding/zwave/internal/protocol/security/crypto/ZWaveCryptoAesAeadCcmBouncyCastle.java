@@ -9,7 +9,6 @@ import org.bouncycastle.crypto.modes.CCMBlockCipher;
 import org.bouncycastle.crypto.params.AEADParameters;
 import org.bouncycastle.crypto.params.KeyParameter;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesAeadCcm;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,7 +18,7 @@ import org.slf4j.LoggerFactory;
  * @author Dave Badia
  *
  */
-class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
+class ZWaveCryptoAesAeadCcmBouncyCastle {
     private static final Logger logger = LoggerFactory.getLogger(ZWaveCryptoAesAeadCcmBouncyCastle.class);
 
     /**
@@ -53,7 +52,6 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
         this.bcProvider = new BouncyCastleProvider();
     }
 
-    @Override
     public int computeAesCcmOutputSize(int plaintextLength, byte[] nonce, byte[] additionalAuthenticationData) {
         // CCMParameters is deprecated
         AEADParameters params = new AEADParameters(DUMMY_AES_KEY_PARAMETER, AES_CCM_TAG_LENGTH_BITS, DUMMY_NONCE,
@@ -64,7 +62,6 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
         return cipher.getOutputSize(plaintextLength);
     }
 
-    @Override
     public byte[] performAesCcmCrypt(boolean encrypt, byte[] inputBytes, byte[] keyBytes, byte[] nonce,
             byte[] additionalAuthenticationData) throws ZWaveCryptoException {
         logger.debug("performAesCcm encrypt={} inputBytes={} nonce={} aad={}", encrypt, Arrays.toString(inputBytes),

@@ -5,9 +5,6 @@ import java.security.SecureRandom;
 import java.util.concurrent.TimeUnit;
 
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesAeadCcm;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesCtrDrbg;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoDiffieHellman;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,9 +37,9 @@ public class ZWaveCryptoOperationsFactory {
             } else {
                 InitStopWatch stopWatch = new InitStopWatch();
                 try {
-                    final ZWaveCryptoAesAeadCcm aeadCcmProvider = new ZWaveCryptoAesAeadCcmBouncyCastle();
-                    final ZWaveCryptoAesCtrDrbg ctrDrbgProvider = new ZWaveCryptoAesCtrDrbgImpl();
-                    final ZWaveCryptoDiffieHellman diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
+                    final ZWaveCryptoAesAeadCcmBouncyCastle aeadCcmProvider = new ZWaveCryptoAesAeadCcmBouncyCastle();
+                    final ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider = new ZWaveCryptoAesCtrDrbgImpl();
+                    final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
                     stopWatch.reset();
                     SecureRandom entropyRandom = waitForHardwareBaseEntropy();
                     SecureRandom prng = initPrngAccordingToZwaveSpec(ctrDrbgProvider, entropyRandom);
@@ -139,7 +136,7 @@ public class ZWaveCryptoOperationsFactory {
      *
      * @param ctrDrbgProvider
      */
-    private static final SecureRandom initPrngAccordingToZwaveSpec(ZWaveCryptoAesCtrDrbg ctrDrbgProvider,
+    private static final SecureRandom initPrngAccordingToZwaveSpec(ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider,
             SecureRandom entropyRandom) throws ZWaveCryptoException {
         // TODO: DB we're going to need more entropy, right? Need to pass a securerandom here and override the
         // constructor...
