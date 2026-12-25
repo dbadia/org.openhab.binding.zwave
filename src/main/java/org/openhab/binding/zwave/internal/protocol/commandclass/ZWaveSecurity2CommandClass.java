@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -128,7 +129,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             KEX_GET,
             KEX_REPORT,
             KEX_SET,
-            PUBLIC_KEY_REPORT
+            PUBLIC_KEY_REPORT,
+            KEX_FAIL,
+            // Is the security encapsulation itself
+            SECURITY_2_MESSAGE_ENCAPSULATION
     );
     // @formatter:on
 
@@ -224,23 +228,15 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     private byte[] lastMessageEncapsulated = null;
 
-    /**
-     * Track the time at which the most recent outbound message was queued for transmission.
-     * Default value must be non-null by default so we can synchronize on it
-     *
-     * @see #lastResponseQueuedCommand
-     */
     @XStreamOmitField
-    private Long timestampOfLastResponseQueued = Long.valueOf(0);
+    private final Object responseQueuedLock = new Object();
 
     /**
-     * Track the command class of the last outbound message that was queued for transmission.
-     * default must not be one of CommandClassSecurity2V1
-     *
-     * @see #timestampOfLastResponseQueued
+     * The time each CommandClassSecurity2V1 command was last queued for transmission to the node, guarded by
+     * {@link #responseQueuedLock}
      */
     @XStreamOmitField
-    private int lastResponseQueuedCommand = -1;
+    private final Map<Integer, Long> responseQueuedAt = new HashMap<>();
 
     /**
      * Flag that is periodically checked by ZWaveNodeInitStageAdvancer to see if secure pairing should continue
@@ -302,12 +298,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     @XStreamOmitField
     int decryptionResyncsSinceLastSuccess = 0;
 
+    @XStreamOmitField
+    private final Object transferEndLock = new Object();
+
     /**
-     * Used for co-ordination of if/when the TRANSFER_END command was received
-     * Default has to be non-null so we can synchronize on it
+     * Used for co-ordination of if/when the TRANSFER_END command was received, guarded by {@link #transferEndLock}
      */
     @XStreamOmitField
-    private Long timestampOfReceivedTransferEnd = Long.valueOf(0);
+    private long timestampOfReceivedTransferEnd = 0;
 
     /**
      * Creates a new instance of the ZWaveSecurity2CommandClass class.
@@ -392,8 +390,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         if (sosSet) {
             if (receiverEntropyInput == null) {
                 logger.error("NODE {}: error handling NONCE_REPORT, SOS bit set without nonce", getNode().getNodeId());
+                return;
             }
-            if (performingSecureInclusion.get() == false) {
+            if (lastMessageEncapsulated != null) {
                 /*
                  * Either
                  * 1) we prepared to send an encapsulated message but didn't have a SPAN, so we sent a NONCE_GET and
@@ -419,9 +418,13 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 Map<ZWaveS2EncapsulationExtensionType, byte[]> extensionToDataTable = Collections
                         .singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, newSenderEntropyInput);
                 byte[] encapsulated = securelyEncapsulateTransaction(lastMessageEncapsulated, extensionToDataTable);
-                getController()
-                        .enqueue(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(), encapsulated)
-                                .withPriority(TransactionPriority.Immediate).build());
+                if (encapsulated == null) {
+                    logger.error("NODE {}: error building encapsulated command after NONCE_REPORT",
+                            getNode().getNodeId());
+                    continueSecureInclusion.set(false);
+                    return;
+                }
+                enqueueEncapsulated(lastMessageEncapsulated, encapsulated);
             }
         } else if (mosSet) {
             logger.error("NODE {}: received NONCE_REPORT MOS but SECURITY_2 multicast is currently unsupported",
@@ -1024,10 +1027,39 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     }
 
     private void updateLastResponseQueuedAt(int security2Command) {
-        lastResponseQueuedCommand = security2Command;
-        timestampOfLastResponseQueued = System.currentTimeMillis();
-        synchronized (timestampOfLastResponseQueued) {
-            timestampOfLastResponseQueued.notify();
+        synchronized (responseQueuedLock) {
+            responseQueuedAt.put(security2Command, System.currentTimeMillis());
+            responseQueuedLock.notifyAll();
+        }
+    }
+
+    /**
+     * Step 15. All frames from the KEX_SET echo onwards, other than NONCE_GET/NONCE_REPORT and NETWORK_KEY_VERIFY,
+     * MUST be encrypted with the temporary key. If there is no SPAN, request one and send once the NONCE_REPORT arrives
+     */
+    private void sendEncapsulatedDuringInclusion(byte[] plaintextPayload) {
+        lastMessageEncapsulated = plaintextPayload;
+        if (!isNonceAvailable()) {
+            logger.debug("NODE {}: SECURITY_2_INC no SPAN established, sending NONCE_GET before {}",
+                    getNode().getNodeId(), SerialMessage.b2hex(plaintextPayload[1]));
+            getController().enqueueNonce(buildSecurityNonceGet());
+            return;
+        }
+        byte[] encapsulated = securelyEncapsulateTransaction(plaintextPayload, Collections.emptyMap());
+        if (encapsulated == null) {
+            logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=ENCAPSULATION_FAILED for {}",
+                    getNode().getNodeId(), SerialMessage.b2hex(plaintextPayload[1]));
+            continueSecureInclusion.set(false);
+            return;
+        }
+        enqueueEncapsulated(plaintextPayload, encapsulated);
+    }
+
+    private void enqueueEncapsulated(byte[] plaintextPayload, byte[] encapsulated) {
+        getController().enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(), encapsulated)
+                .withPriority(TransactionPriority.Immediate).build());
+        if ((plaintextPayload[0] & 0xFF) == COMMAND_CLASS_KEY) {
+            updateLastResponseQueuedAt(plaintextPayload[1] & 0xFF);
         }
     }
 
@@ -1104,10 +1136,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
         // Step 18. A->B : KEX Report (echo) : The KEX Report received from Node B in step 3 is confirmed via the
         // temporary secure channel
-        getController().enqueueNonce(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                CommandClassSecurity2V1.buildKexReport(getNode().getNodeId(), kexReportReceivedFromNode))
-                .withPriority(TransactionPriority.Immediate).build());
-        updateLastResponseQueuedAt(CommandClassSecurity2V1.KEX_REPORT);
+        sendEncapsulatedDuringInclusion(
+                CommandClassSecurity2V1.buildKexReport(getNode().getNodeId(), kexReportReceivedFromNode));
     }
 
     /**
@@ -1144,18 +1174,17 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             continueSecureInclusion.set(false);
             return;
         }
-        // Set the key in use since we know which key to use for decryption of the next message
-        this.pairingKeyInUse = keyType;
-
-        // Don't call withExpectedResponseCommand because the response can vary
+        byte[] networkKeyReport;
         try {
-            getController().enqueue(new ZWaveCommandClassTransactionPayloadBuilder(getNode().getNodeId(),
-                    CommandClassSecurity2V1.buildNetworkKeyReport(getNode().getNodeId(), keyType, keyBytes))
-                    .withPriority(TransactionPriority.Immediate).build());
+            networkKeyReport = CommandClassSecurity2V1.buildNetworkKeyReport(getNode().getNodeId(), keyType, keyBytes);
         } catch (IOException e) {
             logger.error("NODE {}: SECURITY_2_INC error building NETWORK_KEY_REPORT", getNode().getNodeId(), e);
             continueSecureInclusion.set(false);
+            return;
         }
+        // Set the key in use since we know which key to use for decryption of the next message
+        this.pairingKeyInUse = keyType;
+        sendEncapsulatedDuringInclusion(networkKeyReport);
     }
 
     /**
@@ -1178,11 +1207,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
          * Step 29. A->B : Security 2 Transfer End: If Node A is able to decrypt and verify the Key Verify command, it
          * MUST respond with Security 2 Transfer End with the field “Key verified” set to ‘1’
          */
-        ZWaveCommandClassTransactionPayload outgoingPayload = new ZWaveCommandClassTransactionPayloadBuilder(
-                getNode().getNodeId(), CommandClassSecurity2V1.buildTransferEnd(getNode().getNodeId(), true))
-                // We can't predict the expected response
-                .withPriority(TransactionPriority.Immediate).build();
-        getController().enqueue(outgoingPayload);
+        sendEncapsulatedDuringInclusion(CommandClassSecurity2V1.buildTransferEnd(getNode().getNodeId(), true));
     }
 
     /**
@@ -1219,9 +1244,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
 
-        synchronized (timestampOfReceivedTransferEnd) {
+        synchronized (transferEndLock) {
             timestampOfReceivedTransferEnd = System.currentTimeMillis();
-            timestampOfReceivedTransferEnd.notify();
+            transferEndLock.notifyAll();
         }
     }
 
@@ -1237,12 +1262,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             return;
         }
 
-        logger.debug("NODE {}: SECURITY_2_INC State=KEX_FAIL_RECV reason={}", getNode().getNodeId(),
-                payload.getPayloadByte(2));
-        // TODO: and move up Map<String, Object> response =
-        // CommandClassSecurity2V1.handleKexFail(payload.getPayloadBuffer());
-
-        continueSecureInclusion.set(false);
+        int failByte = payload.getPayloadByte(2);
+        logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_FAIL_RECEIVED {} (0x{})", getNode().getNodeId(),
+                ZWaveS2FailType.parse(failByte), Integer.toHexString(failByte));
+        abortSecureInclusion();
     }
 
     /**
@@ -1316,39 +1339,58 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         return toReturn;
     }
 
+    /**
+     * Waits until the given command was queued for transmission within the last 20 seconds. A successful wait consumes
+     * the queued entry so the next wait for the same command requires a new transmission
+     */
     public boolean waitForResponseToQueue(int expectedCommandClassSecurity2V1) {
-        long millisToWait = _10_SECONDS_MILLIS * 2;
-        synchronized (timestampOfLastResponseQueued) {
-            boolean wasResponseQueued = (System.currentTimeMillis() - timestampOfLastResponseQueued) < millisToWait
-                    && lastResponseQueuedCommand == expectedCommandClassSecurity2V1;
-            long stopAt = System.currentTimeMillis() + millisToWait;
-            while (wasResponseQueued == false && System.currentTimeMillis() < stopAt) {
-                try {
-                    timestampOfLastResponseQueued.wait(millisToWait);
-                } catch (InterruptedException e) {
-                    // Per Java Concurrency In Practice, Brian Gotez TODO: are we sure?
-                    Thread.currentThread().interrupt();
+        long millisToWait = _20_SECONDS_MILLIS;
+        long stopAt = System.currentTimeMillis() + millisToWait;
+        synchronized (responseQueuedLock) {
+            while (true) {
+                long now = System.currentTimeMillis();
+                Long queuedAt = responseQueuedAt.get(expectedCommandClassSecurity2V1);
+                boolean wasResponseQueued = queuedAt != null && now - queuedAt < millisToWait;
+                if (wasResponseQueued || now >= stopAt || continueSecureInclusion.get() == false) {
+                    if (wasResponseQueued) {
+                        responseQueuedAt.remove(expectedCommandClassSecurity2V1);
+                    }
+                    logger.debug("NODE {}: Returning wasResponseQueued={} for {}", getNode().getNodeId(),
+                            wasResponseQueued, SerialMessage.b2hex((byte) expectedCommandClassSecurity2V1));
+                    return wasResponseQueued;
                 }
-                wasResponseQueued = (System.currentTimeMillis() - timestampOfLastResponseQueued) < millisToWait
-                        && lastResponseQueuedCommand == expectedCommandClassSecurity2V1;
+                try {
+                    responseQueuedLock.wait(stopAt - now);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
             }
-            logger.debug("NODE {}: Returning wasResponseQueued={} for {}", getNode().getNodeId(), wasResponseQueued,
-                    SerialMessage.b2hex((byte) expectedCommandClassSecurity2V1));
-            return wasResponseQueued;
+        }
+    }
+
+    private void abortSecureInclusion() {
+        continueSecureInclusion.set(false);
+        synchronized (responseQueuedLock) {
+            responseQueuedLock.notifyAll();
+        }
+        synchronized (transferEndLock) {
+            transferEndLock.notifyAll();
         }
     }
 
     public boolean waitToReceiveTransferEnd() {
         long millisToWait = _20_SECONDS_MILLIS;
-        synchronized (timestampOfReceivedTransferEnd) {
+        long stopAt = System.currentTimeMillis() + millisToWait;
+        synchronized (transferEndLock) {
             boolean wasMessageReceived = (System.currentTimeMillis() - timestampOfReceivedTransferEnd) < millisToWait;
-            long stopAt = System.currentTimeMillis() + millisToWait;
-            while (wasMessageReceived == false && System.currentTimeMillis() < stopAt) {
+            while (wasMessageReceived == false && System.currentTimeMillis() < stopAt
+                    && continueSecureInclusion.get()) {
                 try {
-                    timestampOfReceivedTransferEnd.wait(millisToWait);
+                    transferEndLock.wait(Math.max(1, stopAt - System.currentTimeMillis()));
                 } catch (InterruptedException e) {
-                    // Per Java Concurrency In Practice, Brian Gotez TODO: are we sure?
                     Thread.currentThread().interrupt();
+                    break;
                 }
                 wasMessageReceived = (System.currentTimeMillis() - timestampOfReceivedTransferEnd) < millisToWait;
             }

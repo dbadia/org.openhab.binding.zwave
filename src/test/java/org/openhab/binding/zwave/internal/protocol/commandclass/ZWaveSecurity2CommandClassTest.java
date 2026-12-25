@@ -13,6 +13,7 @@
 package org.openhab.binding.zwave.internal.protocol.commandclass;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClassSecurity2V1.*;
 
 import java.security.SecureRandom;
 import java.util.Collections;
@@ -32,7 +33,6 @@ import org.openhab.binding.zwave.internal.protocol.ZWaveController;
 import org.openhab.binding.zwave.internal.protocol.ZWaveEndpoint;
 import org.openhab.binding.zwave.internal.protocol.ZWaveNode;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
-import org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClassSecurity2V1;
 import org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClassSecurityV1;
 import org.openhab.binding.zwave.internal.protocol.initialization.InitializationTestHelper;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
@@ -265,35 +265,90 @@ public class ZWaveSecurity2CommandClassTest {
     }
 
     /**
-     * Steps 3, 5, 16 and 18: the KEX_REPORT echo must still be sent after the advancer consumed the KEX_REPORT
+     * Steps 3, 5, 16 and 18: the KEX_REPORT echo is sent encrypted with the temporary key after the advancer consumed
+     * the KEX_REPORT, and the node can decrypt it
      */
     @Test
-    public void testKexSetEchoIsAnsweredWithKexReportEcho() throws Exception {
+    public void testKexSetEchoIsAnsweredWithEncryptedKexReportEcho() throws Exception {
         CryptoInitTestHelper.initCryptoForTesting(null, null);
         ZWaveNode node = Mockito.mock(ZWaveNode.class);
-        Mockito.when(node.getNodeId()).thenReturn(0x04);
+        Mockito.when(node.getNodeId()).thenReturn(0x01);
         ZWaveController controller = Mockito.mock(ZWaveController.class);
-        Mockito.when(controller.getOwnNodeId()).thenReturn(0x01);
-        ZWaveSecurity2CommandClass s2 = new ZWaveSecurity2CommandClass(node, controller,
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x02);
+        ZWaveSecurity2CommandClass controllerSide = new ZWaveSecurity2CommandClass(node, controller,
                 Mockito.mock(ZWaveEndpoint.class));
-        s2.setIsPairing(true);
+        controllerSide.setNetworkKeys(CryptoInitTestHelper.keys);
+        controllerSide.deriveTempKeysFromPrk(PRK);
+        controllerSide.setIsPairing(true);
+        controllerSide.lastREISentToNode = REI.clone();
+
+        ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
+        deviceSide.deriveTempKeysFromPrk(PRK);
+        deviceSide.spanStorage.establish(ZWaveKeyType.S2_TEMP, instantiateSpan(deviceSide, ZWaveKeyType.S2_TEMP));
 
         // Step 3: KEX_REPORT requesting S2 Unauthenticated and S2 Authenticated
-        s2.handleSecurity2KexReport(new ZWaveCommandClassPayload(HEX.parseHex("9f0500020103")), 0);
-        assertNotNull(s2.waitForKexReportFromNode(TimeUnit.SECONDS, 1));
+        controllerSide.handleSecurity2KexReport(new ZWaveCommandClassPayload(HEX.parseHex("9f0500020103")), 0);
+        assertNotNull(controllerSide.waitForKexReportFromNode(TimeUnit.SECONDS, 1));
 
         // Step 5: KEX_SET granting S2 Unauthenticated
-        s2.buildKexSetMessageForInitialKeyExchange(new ZWaveKexData(false, ZWaveS2KexScheme._1,
+        controllerSide.buildKexSetMessageForInitialKeyExchange(new ZWaveKexData(false, ZWaveS2KexScheme._1,
                 ZWaveS2ECDHProfile.Curve25519, List.of(ZWaveKeyType.S2_UNAUTHENTICATED)));
 
-        // Step 16: KEX_SET echo, step 18 KEX_REPORT echo must be queued
-        s2.handleKexSet(new ZWaveCommandClassPayload(HEX.parseHex("9f0601020101")), 0);
+        // Step 16: encrypted KEX_SET echo with a new SPAN
+        byte[] kexSetEcho = deviceSide.securelyEncapsulateTransaction(HEX.parseHex("9f0601020101"),
+                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
+        byte[] decrypted = controllerSide.decapsulateSecurityMessage(kexSetEcho);
+        controllerSide.handleKexSet(new ZWaveCommandClassPayload(decrypted), 0);
+
+        // Step 18: KEX_REPORT echo is encrypted with the temporary key
         ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
                 .forClass(ZWaveCommandClassTransactionPayload.class);
         Mockito.verify(controller).enqueueNonce(sent.capture());
-        assertArrayEquals(HEX.parseHex("9f0501020103"), sent.getValue().getPayloadBuffer());
-        assertTrue(s2.waitForResponseToQueue(CommandClassSecurity2V1.KEX_REPORT));
-        assertTrue(s2.continueSecureInclusion.get());
+        byte[] kexReportEcho = sent.getValue().getPayloadBuffer();
+        assertEquals(SECURITY_2_MESSAGE_ENCAPSULATION, kexReportEcho[1]);
+        assertArrayEquals(HEX.parseHex("9f0501020103"), deviceSide.decapsulateSecurityMessage(kexReportEcho));
+        assertTrue(controllerSide.waitForResponseToQueue(KEX_REPORT));
+        assertTrue(controllerSide.continueSecureInclusion.get());
+    }
+
+    /**
+     * Step 29: TRANSFER_END needs the temporary key, if there is no SPAN for it a NONCE_GET is sent first
+     */
+    @Test
+    public void testTransferEndWithoutSpanSendsNonceGet() throws Exception {
+        CryptoInitTestHelper.initCryptoForTesting(null, null);
+        ZWaveNode node = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node.getNodeId()).thenReturn(0x01);
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        Mockito.when(controller.getOwnNodeId()).thenReturn(0x02);
+        ZWaveSecurity2CommandClass s2 = new ZWaveSecurity2CommandClass(node, controller,
+                Mockito.mock(ZWaveEndpoint.class));
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        s2.deriveTempKeysFromPrk(PRK);
+        s2.setIsPairing(true);
+
+        s2.handleSecurity2NetworkKeyVerify(new ZWaveCommandClassPayload(HEX.parseHex("9f0b")), 0);
+        ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
+                .forClass(ZWaveCommandClassTransactionPayload.class);
+        Mockito.verify(controller).enqueueNonce(sent.capture());
+        assertArrayEquals(HEX.parseHex("9f01"), sent.getValue().getPayloadBuffer());
+    }
+
+    /**
+     * A KEX_FAIL is sent without encapsulation and must stop the bootstrapping waits
+     */
+    @Test
+    public void testKexFailIsExemptAndAbortsWait() throws Exception {
+        assertFalse(ZWaveSecurity2CommandClass.doesCommandRequireSecurityEncapsulation(KEX_FAIL));
+        assertFalse(
+                ZWaveSecurity2CommandClass.doesCommandRequireSecurityEncapsulation(SECURITY_2_MESSAGE_ENCAPSULATION));
+        ZWaveSecurity2CommandClass s2 = buildDeviceSide();
+        s2.setIsPairing(true);
+        s2.handleSecurity2KexFail(new ZWaveCommandClassPayload(HEX.parseHex("9f0707")), 0);
+        assertFalse(s2.continueSecureInclusion.get());
+        long start = System.currentTimeMillis();
+        assertFalse(s2.waitForResponseToQueue(KEX_REPORT));
+        assertTrue(System.currentTimeMillis() - start < 1000);
     }
 
     @Test
