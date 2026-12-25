@@ -85,13 +85,6 @@ class ZWaveCryptoDiffieHellmanJdk {
     }
 
     public byte[] extractPublicKeyBytes(KeyPair keyPair) {
-        // Proper way is the parse the X509, but this uses the BC API direct
-        // ASN1Sequence sequence = ASN1Sequence.getInstance(ourPk);
-        // DERBitString subjectPublicKey = (DERBitString) sequence.getObjectAt(1);
-        // byte[] subjectPublicKeyBytes = subjectPublicKey.getBytes();
-
-        // TODO: DB use BC above once BC runtime issue is resolved
-        // This is a hack by just taking the last 32 bytes...
         byte[] publicKeyEncoded = keyPair.getPublic().getEncoded();
         int rawPublicKeySize = ZWaveS2ECDHProfile.Curve25519.getPublicKeyLengthInBytes();
         int start = publicKeyEncoded.length - rawPublicKeySize;
