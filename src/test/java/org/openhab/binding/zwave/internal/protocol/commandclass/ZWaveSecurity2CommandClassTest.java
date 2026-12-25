@@ -174,6 +174,15 @@ public class ZWaveSecurity2CommandClassTest {
         // assertTrue(Arrays.equals(payload, response));
     }
 
+    @Test
+    public void testBuildKeysToSendListGrantsMostSecureKey() throws Exception {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        assertEquals(List.of(ZWaveKeyType.S2_AUTHENTICATED), s2.buildKeysToSendList(
+                List.of(ZWaveKeyType.S0, ZWaveKeyType.S2_UNAUTHENTICATED, ZWaveKeyType.S2_AUTHENTICATED)));
+        assertEquals(List.of(ZWaveKeyType.S2_UNAUTHENTICATED),
+                s2.buildKeysToSendList(List.of(ZWaveKeyType.S0, ZWaveKeyType.S2_UNAUTHENTICATED)));
+    }
+
     private static final byte[] PRK = HEX.parseHex("6713a485315e7960f918714a4ec0541c");
     private static final byte[] SEI = HEX.parseHex("00112233445566778899aabbccddeeff");
     private static final byte[] REI = HEX.parseHex("ffeeddccbbaa99887766554433221100");

@@ -32,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 
 import org.openhab.binding.zwave.ZWaveBindingConstants;
 import org.openhab.binding.zwave.internal.ZWaveConfigProvider;
-import org.openhab.binding.zwave.internal.protocol.SerialMessage;
 import org.openhab.binding.zwave.internal.protocol.ZWaveAssociation;
 import org.openhab.binding.zwave.internal.protocol.ZWaveAssociationGroup;
 import org.openhab.binding.zwave.internal.protocol.ZWaveController;
@@ -63,9 +62,9 @@ import org.openhab.binding.zwave.internal.protocol.event.ZWaveInclusionEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveInitializationStateEvent;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveProtocolViolationException;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
-import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2DskDigitInputMethod;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2FailType;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2KexScheme;
@@ -153,6 +152,8 @@ public class ZWaveNodeInitStageAdvancer {
     private Thread initialisationThread;
 
     private boolean initRunning = true;
+
+    private ZWaveS2DskFile s2DskFile;
 
     private ThingType thingType = null;
 
@@ -683,7 +684,7 @@ public class ZWaveNodeInitStageAdvancer {
                 // Kickoff temporary ECDH exchange key generation in the background for this node
                 security2CommandClass.generateS2TempExchangeKeyInBackground();
 
-                List<ZWaveKeyType> requestedKeysList = kexReportData.getKeyTypeList();
+                List<ZWaveKeyType> requestedKeysList = new ArrayList<>(kexReportData.getKeyTypeList());
                 // requestedKeysList has at least one key in it per ZWaveSecurity2CommandClass#validateKexReport
                 if (kexReportData.getKeyTypeList().size() == 1
                         && ZWaveKeyType.S0 == kexReportData.getKeyTypeList().get(0)) {
@@ -725,9 +726,26 @@ public class ZWaveNodeInitStageAdvancer {
                     }
                 }
 
-                // TODO: Node A MAY reject Client-Side authentication. In this case, Node A MUST either abort the S2
-                // bootstrapping with a KEX_FAIL_CANCEL or only grant a subset of keys that does not require CSA, e.g.
-                // Security 0 and Unauthenticated.
+                // Authenticated keys can only be granted if the operator supplied the node's DSK or PIN, see
+                // ZWaveS2DskFile
+                List<ZWaveS2DskFile.Entry> dskEntries = new ArrayList<>();
+                if (requestedKeysList.stream().anyMatch(ZWaveKeyType::isAuthenticated)) {
+                    dskEntries = getS2DskFile().readEntries(node.getNodeId());
+                    if (dskEntries.isEmpty()) {
+                        requestedKeysList.removeIf(ZWaveKeyType::isAuthenticated);
+                        logger.info(
+                                "NODE {}: SECURITY_2_INC no DSK entries in {}, authenticated keys will not be granted",
+                                node.getNodeId(), getS2DskFile().getPath());
+                        if (requestedKeysList.isEmpty()
+                                || (requestedKeysList.size() == 1 && ZWaveKeyType.S0 == requestedKeysList.get(0))) {
+                            logger.error(
+                                    "NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_DSK node requires an authenticated key, add its DSK to {}",
+                                    node.getNodeId(), getS2DskFile().getPath());
+                            haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
+                            return;
+                        }
+                    }
+                }
 
                 // The item below is optional and is not implemented - we don't ask for approval from the installer, we
                 // auto-approve
@@ -781,68 +799,49 @@ public class ZWaveNodeInitStageAdvancer {
                 }
 
                 // BEGIN Device authentication logic
+                ZWaveS2DskFile.Entry usedDskEntry = null;
                 if (grantedKeysList.stream().anyMatch(t -> t.isAuthenticated())) {
                     // Step 8. A2: If authentication is required, Node A MUST request that the user enters the PIN code
                     // or scans the QR code from Node B in order to verify the DSK (refer to 3.6.6.2 and 3.6.6.4.1)
                     // see CC:009F.01.00.11.05F
 
-                    // TODO: prompt the "operator" (user) to enter the 1st 5 digits from the device or scan QR code.
-                    // Ours is 45683
-                    // TODO: NEED_UI
-                    ZWaveS2DskDigitInputMethod inputMethod = ZWaveS2DskDigitInputMethod.MANUAL;
-                    byte[] dskBytesFromOperator = new byte[] { (byte) 4, (byte) 5, (byte) 6, (byte) 8, (byte) 3 };
-
-                    if (inputMethod == ZWaveS2DskDigitInputMethod.MANUAL) {
-                        // CC:009F.01.00.11.0A7 If authentication is used, the DSK bytes 1..2 MUST be obfuscated by
-                        // zeros.
-
-                        // Step 8 A2: a. If Node A was input a PIN code, it MUST substitute the bytes 1 and 2 of the
-                        // Node B public key with the 2 bytes received in the PIN code
-                        // see CC:009F.01.00.11.05F
-                        deviceEcdhPublicKeyBytes[0] = dskBytesFromOperator[0];
-                        deviceEcdhPublicKeyBytes[1] = dskBytesFromOperator[1];
-
-                        // Check that bytes 3 - 5 match
-                        for (int i = 2; i < dskBytesFromOperator.length; i++) {
-                            if (dskBytesFromOperator[i] != deviceEcdhPublicKeyBytes[i]) {
-                                logger.debug("NODE {}: SECURITY_2_INC dskBytesFromOperator=    {}", node.getNodeId(),
-                                        SerialMessage.bb2hex(dskBytesFromOperator));
-                                logger.debug("NODE {}: SECURITY_2_INC deviceEcdhPublicKeyBytes={}", node.getNodeId(),
-                                        SerialMessage.bb2hex(deviceEcdhPublicKeyBytes));
-                                controller.notifyEventListeners(new ZWaveInclusionEvent(
-                                        ZWaveInclusionState.SecureIncludeFailed, node.getNodeId()));
-                                logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_FAIL_DSK",
-                                        node.getNodeId());
-                                haltS2Pairing(security2CommandClass, KEX_FAIL_DSK);
-                                return;
-                            }
-                        }
-
-                        // Step 8 A2: a. The user MUST be prompted a dialog to visually validate the bytes 3..16 of Node
-                        // B’s DSK.
-                        // see CC:009F.01.00.11.05F
-                        // TODO: DB NEED_UI
-                    } else if (inputMethod == ZWaveS2DskDigitInputMethod.QR_CODE) {
-                        // TODO: DB NEED_UI
-                        // TODO: DB scan the QR code
-
-                        // Step 8 A2: b. If Node A has received the 16 bytes DSK of Node B via QR scanning, it
-                        // MUST substitute the first 16 bytes of Node B’s Public Key with the 16 bytes received via QR
-                        // code.
-                        // see CC:009F.01.00.11.05F
-                        logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=QR_NOT_IMPLEMENTED",
-                                node.getNodeId());
+                    // --> Until there is a UI, the operator writes the DSK or PIN to a file before inclusion
+                    ZWaveS2DskFile.Entry dskEntry = ZWaveS2DskFile.findMatch(dskEntries, deviceEcdhPublicKeyBytes);
+                    if (dskEntry == null) {
+                        logger.error(
+                                "NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_FAIL_DSK no entry in {} matches the node's DSK {}",
+                                node.getNodeId(), getS2DskFile().getPath(),
+                                ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, true));
                         haltS2Pairing(security2CommandClass, KEX_FAIL_DSK);
                         return;
-                    } else {
-                        logger.error("NODE {}: Unknown input method of {}", node.getNodeId(), inputMethod);
-
-                        controller.notifyEventListeners(
-                                new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeFailed, node.getNodeId()));
-                        logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=UNKNOWN_INPUT_METHOD",
-                                node.getNodeId());
-                        return;
                     }
+
+                    // Step 8 A2: a. If Node A was input a PIN code, it MUST substitute the bytes 1 and 2 of the
+                    // Node B public key with the 2 bytes received in the PIN code
+                    // Step 8 A2: b. If Node A has received the 16 bytes DSK of Node B via QR scanning, it
+                    // MUST substitute the first 16 bytes of Node B’s Public Key with the 16 bytes received via QR
+                    // code.
+                    // see CC:009F.01.00.11.05F
+                    // --> bytes 3..16 of a full DSK entry already match, so only bytes 1..2 need to be substituted
+                    byte[] pinBytes = dskEntry.getPinBytes();
+                    deviceEcdhPublicKeyBytes[0] = pinBytes[0];
+                    deviceEcdhPublicKeyBytes[1] = pinBytes[1];
+
+                    // Step 8 A2: a. The user MUST be prompted a dialog to visually validate the bytes 3..16 of Node
+                    // B’s DSK.
+                    // see CC:009F.01.00.11.05F
+                    // --> a full DSK entry has been validated against bytes 3..16 above. For a PIN only entry, the DSK
+                    // is logged so the user can compare it to the device label
+                    if (dskEntry.isPinOnly()) {
+                        logger.info(
+                                "NODE {}: SECURITY_2_INC using the PIN from {}, check that the node's DSK {} matches the device label",
+                                node.getNodeId(), getS2DskFile().getPath(),
+                                ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, false));
+                    } else {
+                        logger.info("NODE {}: SECURITY_2_INC using the matching DSK from {}", node.getNodeId(),
+                                getS2DskFile().getPath());
+                    }
+                    usedDskEntry = dskEntry;
                 }
 
                 if (shouldContinueS2Pairing(security2CommandClass) == false) {
@@ -1046,6 +1045,9 @@ public class ZWaveNodeInitStageAdvancer {
                 controller.notifyEventListeners(
                         new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeComplete, node.getNodeId()));
                 logger.info("NODE {}: SECURITY_2_INC State=COMPLETE", node.getNodeId());
+                if (usedDskEntry != null) {
+                    getS2DskFile().remove(usedDskEntry, node.getNodeId());
+                }
                 if (initRunning == false) {
                     return;
                 }
@@ -1064,6 +1066,18 @@ public class ZWaveNodeInitStageAdvancer {
                     exceptionToLog(logger, e));
             node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
         }
+    }
+
+    private ZWaveS2DskFile getS2DskFile() {
+        if (s2DskFile == null) {
+            s2DskFile = new ZWaveS2DskFile();
+        }
+        return s2DskFile;
+    }
+
+    @VisibleForTesting
+    void setS2DskFile(ZWaveS2DskFile s2DskFile) {
+        this.s2DskFile = s2DskFile;
     }
 
     private boolean shouldContinueS2Pairing(ZWaveSecurity2CommandClass security2CommandClass) {

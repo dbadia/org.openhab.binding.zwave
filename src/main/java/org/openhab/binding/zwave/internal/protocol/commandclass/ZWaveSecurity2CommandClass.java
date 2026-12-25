@@ -1515,9 +1515,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     public List<ZWaveKeyType> buildKeysToSendList(List<ZWaveKeyType> requestedKeysList) {
         // TODO: for now we only grant one key b/c I don't see a key ID in the encapsulation packet to know which key to
-        // use
+        // use. Grant the most secure key requested (security level 1 is the most secure)
         this.grantedKeysList = new ArrayList<>(Collections.singletonList(requestedKeysList.stream()
-                .sorted(Comparator.comparingInt(ZWaveKeyType::getSecurityLevel).reversed()).findFirst().get()));
+                .sorted(Comparator.comparingInt(ZWaveKeyType::getSecurityLevel)).findFirst().get()));
         logger.debug("NODE {}: will send {} out of requested {}", getNode().getNodeId(), grantedKeysList,
                 requestedKeysList);
         this.keysThatNeedToBeSent = new ArrayList<>(this.grantedKeysList);

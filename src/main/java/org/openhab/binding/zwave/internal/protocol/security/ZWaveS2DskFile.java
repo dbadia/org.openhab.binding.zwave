@@ -1,0 +1,228 @@
+/*
+ * Copyright (c) 2010-2025 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.binding.zwave.internal.protocol.security;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import org.openhab.core.OpenHAB;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Operator supplied DSKs used to authenticate S2 nodes during inclusion (S2 Authenticated and S2 Access Control).
+ * <p>
+ * Until there is a UI, the user writes the DSK of each device to be included into a text file before starting
+ * inclusion. One entry per line, blank lines and lines starting with # are ignored. Each entry is either:
+ * <ul>
+ * <li>the full DSK: 8 groups of 5 digits, with or without dashes, e.g. 34028-23669-20938-46346-33746-07431-56634-46845
+ * <li>the PIN only: the first group of 5 digits of the DSK, e.g. 34028
+ * </ul>
+ * Each group of 5 digits is the decimal value of 2 bytes of the DSK (CC:009F.01.00.11.0A7, 3.6.6.2). The DSK is the
+ * first 16 bytes of the node's public key. The entry used to include a node is removed once inclusion completes.
+ */
+public class ZWaveS2DskFile {
+    private static final Logger logger = LoggerFactory.getLogger(ZWaveS2DskFile.class);
+
+    public static final String FILE_NAME = "zwave-s2-dsk.txt";
+    private static final int DSK_LENGTH_BYTES = 16;
+    private static final int PIN_LENGTH_BYTES = 2;
+    private static final int DIGITS_PER_GROUP = 5;
+    private static final Object FILE_LOCK = new Object();
+
+    /**
+     * A single valid entry from the file
+     */
+    public static class Entry {
+        private final String digits;
+        private final byte[] dskBytes;
+
+        private Entry(String digits, byte[] dskBytes) {
+            this.digits = digits;
+            this.dskBytes = dskBytes;
+        }
+
+        public boolean isPinOnly() {
+            return dskBytes.length == PIN_LENGTH_BYTES;
+        }
+
+        /**
+         * @return DSK bytes 1..2, which the node obfuscates with zeros in its public key
+         */
+        public byte[] getPinBytes() {
+            return Arrays.copyOf(dskBytes, PIN_LENGTH_BYTES);
+        }
+
+        /**
+         * @return the 16 DSK bytes, or the 2 PIN bytes if this is a PIN only entry
+         */
+        public byte[] getDskBytes() {
+            return dskBytes.clone();
+        }
+    }
+
+    private final Path path;
+
+    public ZWaveS2DskFile() {
+        this(Paths.get(OpenHAB.getUserDataFolder(), "tmp", FILE_NAME));
+    }
+
+    public ZWaveS2DskFile(Path path) {
+        this.path = path;
+    }
+
+    public Path getPath() {
+        return path;
+    }
+
+    /**
+     * @return all valid entries in the file, or an empty list if the file doesn't exist or can't be read
+     */
+    public List<Entry> readEntries(int nodeId) {
+        synchronized (FILE_LOCK) {
+            if (!Files.exists(path)) {
+                logger.debug("NODE {}: SECURITY_2_INC DSK file {} does not exist", nodeId, path);
+                return Collections.emptyList();
+            }
+            List<String> lines;
+            try {
+                lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                logger.error("NODE {}: SECURITY_2_INC error reading DSK file {}: {}", nodeId, path, e.getMessage());
+                return Collections.emptyList();
+            }
+            List<Entry> entries = new ArrayList<>();
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i).strip();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                Entry entry = parseEntry(line);
+                if (entry == null) {
+                    logger.warn("NODE {}: SECURITY_2_INC ignoring invalid entry on line {} of {}", nodeId, i + 1, path);
+                } else {
+                    entries.add(entry);
+                }
+            }
+            return entries;
+        }
+    }
+
+    /**
+     * @param line a full DSK (40 digits) or PIN (5 digits), dashes and whitespace are ignored
+     * @return the parsed entry, or null if the line is not a valid DSK or PIN
+     */
+    public static Entry parseEntry(String line) {
+        String digits = line.replaceAll("[\\s-]", "");
+        if (!digits.matches("[0-9]+")) {
+            return null;
+        }
+        int numberOfGroups = digits.length() / DIGITS_PER_GROUP;
+        if (digits.length() % DIGITS_PER_GROUP != 0
+                || (numberOfGroups * 2 != DSK_LENGTH_BYTES && numberOfGroups * 2 != PIN_LENGTH_BYTES)) {
+            return null;
+        }
+        byte[] bytes = new byte[numberOfGroups * 2];
+        for (int group = 0; group < numberOfGroups; group++) {
+            int value = Integer.parseInt(digits.substring(group * DIGITS_PER_GROUP, (group + 1) * DIGITS_PER_GROUP));
+            if (value > 0xFFFF) {
+                return null;
+            }
+            bytes[group * 2] = (byte) (value >> 8);
+            bytes[group * 2 + 1] = (byte) value;
+        }
+        return new Entry(digits, bytes);
+    }
+
+    /**
+     * Finds the entry to use for a node. A full DSK entry is used if its bytes 3..16 match the node's public key.
+     * Otherwise, a PIN only entry is used if it's the only PIN only entry in the file, as a PIN can't be matched to a
+     * node.
+     *
+     * @param entries the entries from {@link #readEntries(int)}
+     * @param nodePublicKey the node's public key, with DSK bytes 1..2 obfuscated by zeros
+     * @return the matching entry or null if there isn't one
+     */
+    public static Entry findMatch(List<Entry> entries, byte[] nodePublicKey) {
+        for (Entry entry : entries) {
+            if (!entry.isPinOnly() && Arrays.equals(entry.dskBytes, PIN_LENGTH_BYTES, DSK_LENGTH_BYTES, nodePublicKey,
+                    PIN_LENGTH_BYTES, DSK_LENGTH_BYTES)) {
+                return entry;
+            }
+        }
+        List<Entry> pinEntries = entries.stream().filter(Entry::isPinOnly).collect(Collectors.toList());
+        return pinEntries.size() == 1 ? pinEntries.get(0) : null;
+    }
+
+    /**
+     * Removes the first line in the file which holds the given entry. Comments and other entries are kept.
+     */
+    public void remove(Entry entry, int nodeId) {
+        synchronized (FILE_LOCK) {
+            try {
+                if (!Files.exists(path)) {
+                    return;
+                }
+                List<String> lines = new ArrayList<>(Files.readAllLines(path, StandardCharsets.UTF_8));
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i).strip();
+                    if (line.isEmpty() || line.startsWith("#")) {
+                        continue;
+                    }
+                    Entry lineEntry = parseEntry(line);
+                    if (lineEntry != null && lineEntry.digits.equals(entry.digits)) {
+                        lines.remove(i);
+                        Path tempPath = path.resolveSibling(path.getFileName() + ".tmp");
+                        Files.write(tempPath, lines, StandardCharsets.UTF_8);
+                        Files.move(tempPath, path, StandardCopyOption.REPLACE_EXISTING);
+                        logger.info("NODE {}: SECURITY_2_INC removed the DSK entry on line {} of {}", nodeId, i + 1,
+                                path);
+                        return;
+                    }
+                }
+                logger.warn("NODE {}: SECURITY_2_INC DSK entry used for inclusion was no longer in {}", nodeId, path);
+            } catch (IOException e) {
+                logger.error("NODE {}: SECURITY_2_INC error removing DSK entry from {}: {}", nodeId, path,
+                        e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Formats the DSK in the node's public key as it is printed on the device label. The first group is shown as xxxxx
+     * when it's obfuscated
+     */
+    public static String formatDsk(byte[] nodePublicKey, boolean obfuscated) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < DSK_LENGTH_BYTES; i += 2) {
+            if (i > 0) {
+                sb.append('-');
+            }
+            if (i == 0 && obfuscated) {
+                sb.append("xxxxx");
+            } else {
+                sb.append(String.format("%05d", ((nodePublicKey[i] & 0xFF) << 8) | (nodePublicKey[i + 1] & 0xFF)));
+            }
+        }
+        return sb.toString();
+    }
+}
