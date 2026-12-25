@@ -1,12 +1,10 @@
-package org.openhab.binding.zwave.internal.protocol.security.crypto.drbg;
+package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
 import java.security.Provider;
 import java.security.SecureRandom;
 import java.security.SecureRandomSpi;
 
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.drbg.old.ZwaveCryptoCtrDebugJsPort;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesCtrDrbg;
 
 /**
@@ -16,7 +14,7 @@ import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZW
  *
  * @author Dave Badia
  */
-public class ZWaveCryptoAesCtrDrbgOurImpl implements ZWaveCryptoAesCtrDrbg {
+public class ZWaveCryptoAesCtrDrbgImpl implements ZWaveCryptoAesCtrDrbg {
     private static final int AES_128_BITS = 128;
     static final int SEED_LENGTH_BYTES = 32;
     private static final byte[] ZERO_PERSONALIZATION_STRING = new byte[SEED_LENGTH_BYTES];
@@ -48,7 +46,7 @@ public class ZWaveCryptoAesCtrDrbgOurImpl implements ZWaveCryptoAesCtrDrbg {
             throw new ZWaveCryptoException("CTR_DRBG personalization string must be at most " + SEED_LENGTH_BYTES
                     + " bytes but was " + personalizationString.length);
         }
-        ZwaveCryptoCtrDebugJsPort drbg = new ZwaveCryptoCtrDebugJsPort(AES_128_BITS, false, entropy, null,
+        ZWaveCryptoAesCtrDrbgEngine drbg = new ZWaveCryptoAesCtrDrbgEngine(AES_128_BITS, false, entropy, null,
                 personalizationString);
         return new CtrDrbgSecureRandom(new CtrDrbgSpi(drbg, predictionResistanceSource));
     }
@@ -68,10 +66,10 @@ public class ZWaveCryptoAesCtrDrbgOurImpl implements ZWaveCryptoAesCtrDrbg {
 
     private static class CtrDrbgSpi extends SecureRandomSpi {
         private static final long serialVersionUID = 1L;
-        private final ZwaveCryptoCtrDebugJsPort drbg;
+        private final ZWaveCryptoAesCtrDrbgEngine drbg;
         private final @Nullable SecureRandom predictionResistanceSource;
 
-        CtrDrbgSpi(ZwaveCryptoCtrDebugJsPort drbg, @Nullable SecureRandom predictionResistanceSource) {
+        CtrDrbgSpi(ZWaveCryptoAesCtrDrbgEngine drbg, @Nullable SecureRandom predictionResistanceSource) {
             this.drbg = drbg;
             this.predictionResistanceSource = predictionResistanceSource;
         }

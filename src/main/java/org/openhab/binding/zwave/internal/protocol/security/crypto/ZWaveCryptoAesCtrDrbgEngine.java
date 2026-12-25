@@ -1,4 +1,4 @@
-package org.openhab.binding.zwave.internal.protocol.security.crypto.drbg.old;
+package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
 import java.util.Arrays;
 
@@ -6,9 +6,9 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * a port of ctr-drbg.js
+ * AES CTR_DRBG (NIST SP 800-90A), a port of ctr-drbg.js
  */
-public class ZwaveCryptoCtrDebugJsPort {
+public class ZWaveCryptoAesCtrDrbgEngine {
     private static final int MAX_GENERATE_LENGTH = 65536;
     private final byte[] ctr;
     private final int keySize;
@@ -17,7 +17,7 @@ public class ZwaveCryptoCtrDebugJsPort {
     private final boolean derivation;
     private boolean initialized;
 
-    public ZwaveCryptoCtrDebugJsPort(int bits, boolean derivation, byte[] entropy, byte[] nonce, byte[] pers) {
+    public ZWaveCryptoAesCtrDrbgEngine(int bits, boolean derivation, byte[] entropy, byte[] nonce, byte[] pers) {
         this.ctr = new byte[16];
         this.keySize = bits / 8;
         int entSize = this.keySize + this.blkSize;

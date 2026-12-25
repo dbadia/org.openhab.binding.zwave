@@ -10,7 +10,6 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.drbg.ZWaveCryptoAesCtrDrbgOurImpl;
 
 public class ZWaveCryptoOperationsTest {
     private static final HexFormat HEX = HexFormat.of();
@@ -44,7 +43,7 @@ public class ZWaveCryptoOperationsTest {
     @Test
     public void testSpanNonceFromNetworkKeyPersonalizationString() throws Exception {
         // zwave-js vectors: NoncePRK -> MEI, network key -> PersonalizationString, then the first SPAN
-        ZWaveCryptoAesCtrDrbgOurImpl ctrDrbg = new ZWaveCryptoAesCtrDrbgOurImpl();
+        ZWaveCryptoAesCtrDrbgImpl ctrDrbg = new ZWaveCryptoAesCtrDrbgImpl();
         SecretKey key = new SecretKeySpec(HEX.parseHex("6713a485315e7960f918714a4ec0541c"), "AES");
         byte[] mei = ZWaveCryptoOperationsFactory.getCryptoProvider().computeMei(key);
         byte[] personalizationString = ZWaveCryptoOperations.deriveNetworkKeys(key).personalizationString();
@@ -57,8 +56,7 @@ public class ZWaveCryptoOperationsTest {
 
     @Test
     public void testInstantiateSpanUsesPersonalizationString() throws Exception {
-        ZWaveCryptoOperations ops = new ZWaveCryptoOperations(null, null, new ZWaveCryptoAesCtrDrbgOurImpl(), null,
-                null);
+        ZWaveCryptoOperations ops = new ZWaveCryptoOperations(null, null, new ZWaveCryptoAesCtrDrbgImpl(), null, null);
         byte[] senderEi = HEX.parseHex("00112233445566778899aabbccddeeff");
         byte[] receiverEi = HEX.parseHex("ffeeddccbbaa99887766554433221100");
         byte[] psA = new byte[32];

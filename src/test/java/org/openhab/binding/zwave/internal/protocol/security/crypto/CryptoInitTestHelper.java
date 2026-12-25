@@ -7,7 +7,6 @@ import java.security.SecureRandom;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.drbg.ZWaveCryptoAesCtrDrbgOurImpl;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesAeadCcm;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoAesCtrDrbg;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.interfaces.ZWaveCryptoDiffieHellman;
@@ -33,8 +32,8 @@ public class CryptoInitTestHelper {
             // Default to the production providers
             cryptoOperations = new ZWaveCryptoOperations(tempKeys,
                     aeadCcmProvider != null ? aeadCcmProvider : new ZWaveCryptoAesAeadCcmBouncyCastle(),
-                    ctrDrbgProvider != null ? ctrDrbgProvider : new ZWaveCryptoAesCtrDrbgOurImpl(),
-                    diffieHellmanProvider, prng);
+                    ctrDrbgProvider != null ? ctrDrbgProvider : new ZWaveCryptoAesCtrDrbgImpl(), diffieHellmanProvider,
+                    prng);
             ZWaveCryptoOperationsFactory.instance = cryptoOperations;
             keys = tempKeys;
         }
