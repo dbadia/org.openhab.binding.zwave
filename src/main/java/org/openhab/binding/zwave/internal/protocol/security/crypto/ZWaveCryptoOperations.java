@@ -142,9 +142,12 @@ public class ZWaveCryptoOperations {
         return cryptWithAesCcm(false, cipherBytes, key, keyType.toString(), nonce, additionalAuthenticationData);
     }
 
-    public byte[] decryptWithAesCcm(byte[] cipherBytes, SecretKey key, byte[] nonce,
+    /**
+     * @param keyType the key type the CCM key belongs to, only used for logging
+     */
+    public byte[] decryptWithAesCcm(byte[] cipherBytes, SecretKey key, ZWaveKeyType keyType, byte[] nonce,
             byte[] additionalAuthenticationData) throws ZWaveCryptoException {
-        return cryptWithAesCcm(false, cipherBytes, key, "Temp AES CCM", nonce, additionalAuthenticationData);
+        return cryptWithAesCcm(false, cipherBytes, key, keyType.toString(), nonce, additionalAuthenticationData);
     }
 
     public byte[] encryptWithAesCcm(byte[] plaintextBytes, ZWaveKeyType keyType, byte[] nonce,
@@ -153,9 +156,12 @@ public class ZWaveCryptoOperations {
         return cryptWithAesCcm(true, plaintextBytes, key, keyType.toString(), nonce, additionalAuthenticationData);
     }
 
-    public byte[] encryptWithAesCcm(byte[] plaintextBytes, SecretKey key, byte[] nonce,
+    /**
+     * @param keyType the key type the CCM key belongs to, only used for logging
+     */
+    public byte[] encryptWithAesCcm(byte[] plaintextBytes, SecretKey key, ZWaveKeyType keyType, byte[] nonce,
             byte[] additionalAuthenticationData) throws ZWaveCryptoException {
-        return cryptWithAesCcm(true, plaintextBytes, key, "Temp AES CCM", nonce, additionalAuthenticationData);
+        return cryptWithAesCcm(true, plaintextBytes, key, keyType.toString(), nonce, additionalAuthenticationData);
     }
 
     public int computeAesCcmOutputSize(int plaintextLength, byte[] nonce, byte[] additionalAuthenticationData) {
@@ -173,13 +179,11 @@ public class ZWaveCryptoOperations {
             byte[] nonce, byte[] additionalAuthenticationData) throws ZWaveCryptoException {
         byte[] keyBytes = key.getEncoded();
         if (encrypt) {
-            // TODO: log remove keyBytes from the log statement
-            logger.debug("encryptWithAesCcm with {} plaintextBytes={} key={} nonce={} aad={}", keyDescription,
-                    bb2hex(inputBytes), bb2hex(keyBytes), bb2hex(nonce), bb2hex(additionalAuthenticationData));
+            logger.debug("encryptWithAesCcm with {} plaintextBytes={} nonce={} aad={}", keyDescription,
+                    bb2hex(inputBytes), bb2hex(nonce), bb2hex(additionalAuthenticationData));
         } else {
-            // TODO: log remove keyBytes from the log statement
-            logger.debug("encryptWithAesCcm with {} ciphertextBytes={} key={} nonce={} aad={}", keyDescription,
-                    bb2hex(inputBytes), bb2hex(keyBytes), bb2hex(nonce), bb2hex(additionalAuthenticationData));
+            logger.debug("decryptWithAesCcm with {} ciphertextBytes={} nonce={} aad={}", keyDescription,
+                    bb2hex(inputBytes), bb2hex(nonce), bb2hex(additionalAuthenticationData));
         }
         return aeadCcmProvider.performAesCcmCrypt(encrypt, inputBytes, keyBytes, nonce, additionalAuthenticationData);
     }

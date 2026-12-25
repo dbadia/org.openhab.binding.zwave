@@ -590,7 +590,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     byte[] nonce = new byte[SPAN_NONCE_SIZE];
                     inboundSpanGenerator.nextBytes(nonce);
                     byte[] plaintext = getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(candidateKey),
-                            nonce, aad);
+                            candidateKey, nonce, aad);
                     spanStorage.establish(candidateKey, inboundSpanGenerator);
                     // Clear the REI since we used the data to build the SPAN
                     lastREISentToNode = null;
@@ -615,7 +615,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 try {
                     byte[] nonce = spanStorage.getNextIv();
                     byte[] plaintext = getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption),
-                            nonce, aad);
+                            keyForDecryption, nonce, aad);
                     decryptionResyncsSinceLastSuccess = 0;
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
@@ -841,8 +841,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             System.arraycopy(messageLengthBuffer, 0, aad, 6, 2);
 
             SecretKey encryptionKey = ccmKeyFor(keyTypeInUse);
-            byte[] cipherBytes = getCryptoProvider().encryptWithAesCcm(dataToEncrypt.toByteArray(), encryptionKey, iv,
-                    aad);
+            byte[] cipherBytes = getCryptoProvider().encryptWithAesCcm(dataToEncrypt.toByteArray(), encryptionKey,
+                    keyTypeInUse, iv, aad);
             outputData.write(cipherBytes);
             return outputData.toByteArray();
         } catch (ZWaveCryptoException | IOException e) {

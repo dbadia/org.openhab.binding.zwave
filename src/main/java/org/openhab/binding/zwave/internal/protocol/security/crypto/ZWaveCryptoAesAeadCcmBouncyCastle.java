@@ -67,9 +67,8 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
     @Override
     public byte[] performAesCcmCrypt(boolean encrypt, byte[] inputBytes, byte[] keyBytes, byte[] nonce,
             byte[] additionalAuthenticationData) throws ZWaveCryptoException {
-        logger.debug("performAesCcm encrypt={} inputBytes={} keyBytes={} nonce={} aad={}", encrypt,
-                Arrays.toString(inputBytes), Arrays.toString(keyBytes), Arrays.toString(nonce),
-                Arrays.toString(additionalAuthenticationData));
+        logger.debug("performAesCcm encrypt={} inputBytes={} nonce={} aad={}", encrypt, Arrays.toString(inputBytes),
+                Arrays.toString(nonce), Arrays.toString(additionalAuthenticationData));
 
         if (nonce.length != AES_CCM_NONCE_LENGTH) {
             // The Nonce length MUST be 13 bytes (N = 13 bytes)
@@ -85,9 +84,9 @@ class ZWaveCryptoAesAeadCcmBouncyCastle implements ZWaveCryptoAesAeadCcm {
         int outputLen = cipher.processBytes(inputBytes, 0, inputBytes.length, outputBytes, 0);
         try {
             cipher.doFinal(outputBytes, outputLen);
-            logger.debug("performAesCcm complete encrypt={} inputBytes={} keyBytes={} nonce={} aad={} outputBytes={}",
-                    encrypt, Arrays.toString(inputBytes), Arrays.toString(keyBytes), Arrays.toString(nonce),
-                    Arrays.toString(additionalAuthenticationData), Arrays.toString(outputBytes));
+            logger.debug("performAesCcm complete encrypt={} inputBytes={} nonce={} aad={} outputBytes={}", encrypt,
+                    Arrays.toString(inputBytes), Arrays.toString(nonce), Arrays.toString(additionalAuthenticationData),
+                    Arrays.toString(outputBytes));
             return outputBytes;
         } catch (InvalidCipherTextException | IllegalStateException e) {
             throw new ZWaveCryptoException("Error during AES CCM decryption: " + e.toString(), e);
