@@ -386,7 +386,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         boolean mpanOutOfSync = nonceType == PreAgreedNonceType.MPAN;
         boolean spanOutOfSync = nonceType == PreAgreedNonceType.SPAN;
         if (lastREISentToNode != null) {
-            logger.warn("NODE {}: Overwriting old nonce data {}", getNode().getNodeId(),
+            logger.debug("NODE {}: Overwriting old nonce data {}", getNode().getNodeId(),
                     SerialMessage.bb2hex(lastREISentToNode));
         }
         lastREISentToNode = new byte[ENTROPHY_INPUT_SIZE];
@@ -427,7 +427,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         byte[] receiverEntropyInput = (byte[]) response.get("NONCE");
         if (sosSet) {
             if (receiverEntropyInput == null) {
-                logger.error("NODE {}: error handling NONCE_REPORT, SOS bit set without nonce", getNode().getNodeId());
+                logger.debug("NODE {}: SECURITY_ERR Error handling NONCE_REPORT, SOS bit set without nonce",
+                        getNode().getNodeId());
                 return;
             }
             boolean solicited = nonceGetOutstanding;
@@ -467,7 +468,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                         .singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, newSenderEntropyInput);
                 byte[] encapsulated = securelyEncapsulateTransaction(lastMessageEncapsulated, extensionToDataTable);
                 if (encapsulated == null) {
-                    logger.error("NODE {}: error building encapsulated command after NONCE_REPORT",
+                    logger.error("NODE {}: SECURITY_ERR Error building encapsulated command after NONCE_REPORT",
                             getNode().getNodeId());
                     continueSecureInclusion.set(false);
                     return;
@@ -527,7 +528,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         Map<String, Object> response = CommandClassSecurity2V1
                 .handleSecurity2DecapsulationUnencyptedPortions(getNode().getNodeId(), payloadBuffer);
         if (response.isEmpty()) { // parse error
-            logger.error("NODE {}: S2 decapsulation error, message dropped: command class parse error",
+            logger.debug("NODE {}: SECURITY_ERR S2 decapsulation error, message dropped: command class parse error",
                     getNode().getNodeId());
             return null;
         }
@@ -575,7 +576,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
              */
             // @formatter:on
             if (lastREISentToNode == null) {
-                logger.error("NODE {}: S2 decapsulation error: node sent SEI but lastNonceGenerated is null",
+                logger.debug("NODE {}: SECURITY_ERR S2 decapsulation error: node sent SEI but lastNonceGenerated is null",
                         getNode().getNodeId());
                 return resyncSpanAfterDecryptionFailure();
             }
@@ -595,6 +596,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     // Clear the REI since we used the data to build the SPAN
                     lastREISentToNode = null;
                     decryptionResyncsSinceLastSuccess = 0;
+                    logger.debug("NODE {}: SECURITY_RXD {}", getNode().getNodeId(), SerialMessage.bb2hex(plaintext));
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug("NODE {}: decryption of new SPAN with key {} failed because of {}",
@@ -617,6 +619,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     byte[] plaintext = getCryptoProvider().decryptWithAesCcm(cipherBytes, ccmKeyFor(keyForDecryption),
                             keyForDecryption, nonce, aad);
                     decryptionResyncsSinceLastSuccess = 0;
+                    logger.debug("NODE {}: SECURITY_RXD {}", getNode().getNodeId(), SerialMessage.bb2hex(plaintext));
                     return plaintext;
                 } catch (ZWaveCryptoException e) {
                     logger.debug(
@@ -646,13 +649,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=DECRYPT_ERROR after {} SPAN resyncs",
                         getNode().getNodeId(), decryptionResyncsSinceLastSuccess);
             } else {
-                logger.error("NODE {}: decryption failed after {} SPAN resyncs, message dropped", getNode().getNodeId(),
-                        decryptionResyncsSinceLastSuccess);
+                logger.error("NODE {}: SECURITY_ERR Decryption failed after {} SPAN resyncs, message dropped",
+                        getNode().getNodeId(), decryptionResyncsSinceLastSuccess);
             }
             return null;
         }
         decryptionResyncsSinceLastSuccess++;
-        logger.debug("NODE {}: decryption failed, resyncing SPAN by sending NONCE_REPORT with SOS (attempt {} of {})",
+        logger.debug(
+                "NODE {}: SECURITY_ERR Decryption failed, resyncing SPAN by sending NONCE_REPORT with SOS (attempt {} of {})",
                 getNode().getNodeId(), decryptionResyncsSinceLastSuccess, MAX_CONSECUTIVE_DECRYPTION_RESYNCS);
         // Generates a new REI and invalidates the SPAN
         buildAndSendNonceReport(PreAgreedNonceType.SPAN);
@@ -661,8 +665,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
     public static boolean doesCommandRequireSecurityEncapsulation(int commandKey) {
         boolean requiresSecurity = SECURITY_EXEMPT_COMMANDS.contains(commandKey) == false;
-        logger.trace("command 0x{} requires security={}  int={} exempt list={}", Integer.toHexString(commandKey),
-                requiresSecurity, commandKey, SECURITY_EXEMPT_COMMANDS);
+        logger.trace("command 0x{} requires security={}  int={} exempt list={}",
+                String.format("%02X", commandKey & 0xFF), requiresSecurity, commandKey, SECURITY_EXEMPT_COMMANDS);
         return requiresSecurity;
     }
 
@@ -785,7 +789,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         ZWaveKeyType keyTypeInUse = determineKeyTypeInUse();
         if (spanStorage.isEstablishedFor(keyTypeInUse) == false) {
             // ZWaveTransactionManager checked this before invoking this method, fail
-            logger.error("NODE {}: SPAN outbound generator does not exist, abort S2 message security encap",
+            logger.error("NODE {}: SECURITY_ERR SPAN outbound generator does not exist, abort S2 message security encap",
                     getNode().getNodeId());
             return null;
         }
@@ -844,6 +848,13 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             byte[] cipherBytes = getCryptoProvider().encryptWithAesCcm(dataToEncrypt.toByteArray(), encryptionKey,
                     keyTypeInUse, iv, aad);
             outputData.write(cipherBytes);
+            if (payload.length >= 3 && (payload[0] & 0xFF) == COMMAND_CLASS_KEY
+                    && (payload[1] & 0xFF) == SECURITY_2_NETWORK_KEY_REPORT) {
+                logger.debug("NODE {}: SECURITY_TXD {}[REDACTED]", getNode().getNodeId(),
+                        SerialMessage.bb2hex(Arrays.copyOf(payload, 3)));
+            } else {
+                logger.debug("NODE {}: SECURITY_TXD {}", getNode().getNodeId(), SerialMessage.bb2hex(payload));
+            }
             return outputData.toByteArray();
         } catch (ZWaveCryptoException | IOException e) {
             logger.error("NODE {}: Error encapsulating security message with COMMAND_CLASS_SECURITY_2",
@@ -1098,15 +1109,15 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     private void sendEncapsulatedDuringInclusion(byte[] plaintextPayload) {
         lastMessageEncapsulated = plaintextPayload;
         if (!isNonceAvailable()) {
-            logger.debug("NODE {}: SECURITY_2_INC no SPAN established, sending NONCE_GET before {}",
-                    getNode().getNodeId(), SerialMessage.b2hex(plaintextPayload[1]));
+            logger.debug("NODE {}: SECURITY_2_INC no SPAN established, sending NONCE_GET before 0x{}",
+                    getNode().getNodeId(), String.format("%02X", plaintextPayload[1] & 0xFF));
             getController().enqueueNonce(buildSecurityNonceGet());
             return;
         }
         byte[] encapsulated = securelyEncapsulateTransaction(plaintextPayload, Collections.emptyMap());
         if (encapsulated == null) {
-            logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=ENCAPSULATION_FAILED for {}",
-                    getNode().getNodeId(), SerialMessage.b2hex(plaintextPayload[1]));
+            logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=ENCAPSULATION_FAILED for 0x{}",
+                    getNode().getNodeId(), String.format("%02X", plaintextPayload[1] & 0xFF));
             continueSecureInclusion.set(false);
             return;
         }
@@ -1367,7 +1378,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
         int failByte = payload.getPayloadByte(2);
         logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_FAIL_RECEIVED {} (0x{})", getNode().getNodeId(),
-                ZWaveS2FailType.parse(failByte), Integer.toHexString(failByte));
+                ZWaveS2FailType.parse(failByte), String.format("%02X", failByte & 0xFF));
         abortSecureInclusion();
     }
 
@@ -1380,7 +1391,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         logger.debug("NODE {}: received message with counter={} duplicateSequenceCounterQueue={}",
                 getNode().getNodeId(), counterFromMessage, duplicateSequenceCounterQueue);
         if (duplicateSequenceCounterQueue.contains(counterFromMessage)) {
-            logger.warn("NODE {}: dropping duplicate message with counter {}", getNode().getNodeId());
+            logger.debug("NODE {}: dropping duplicate message with counter {}", getNode().getNodeId(),
+                    counterFromMessage);
             return false;
         } else {
             duplicateSequenceCounterQueue.add(counterFromMessage);
@@ -1396,7 +1408,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     public void generateS2TempExchangeKeyInBackground() throws ZWaveCryptoException {
         if (ourTempEcdhKeyPairGenerationInProgress.get()) {
-            logger.debug("NODE {}: SECURITY_2_INC ECDH generation already started, ignoring");
+            logger.debug("NODE {}: SECURITY_2_INC ECDH generation already started, ignoring", getNode().getNodeId());
             return;
         }
         BACKGROUND_EXECUTOR_SERVICE.execute(new Runnable() {
@@ -1458,8 +1470,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                     if (wasResponseQueued) {
                         responseQueuedAt.remove(expectedCommandClassSecurity2V1);
                     }
-                    logger.debug("NODE {}: Returning wasResponseQueued={} for {}", getNode().getNodeId(),
-                            wasResponseQueued, SerialMessage.b2hex((byte) expectedCommandClassSecurity2V1));
+                    logger.debug("NODE {}: Returning wasResponseQueued={} for 0x{}", getNode().getNodeId(),
+                            wasResponseQueued, String.format("%02X", expectedCommandClassSecurity2V1 & 0xFF));
                     return wasResponseQueued;
                 }
                 try {
