@@ -150,7 +150,7 @@ public class CommandClassSecurity2V1 {
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         // Parse 'Requested Key' (1 byte) which follows the command class and command bytes
-        List<ZWaveKeyType> requestedKeysList = parseBitMask(payload[2], ZWaveKeyType.class, ZWaveKeyType.class);
+        List<ZWaveKeyType> requestedKeysList = parseBitMask(nodeId, payload[2], ZWaveKeyType.class, ZWaveKeyType.class);
         responseTable.put("REQUESTED_KEYS", requestedKeysList);
 
         logger.debug("NODE {}: SECURITY_2_INC << NETWORK_KEY_GET requestedKeysList={}", nodeId, requestedKeysList);
@@ -181,17 +181,17 @@ public class CommandClassSecurity2V1 {
 
         // Parse Supported KEX Schemes
         // CC:009F.01.05.11.00B All other bits are reserved and MUST be set to zero by a sending node.
-        List<ZWaveS2KexScheme> supportedKexSchemesList = parseBitMask(payload[3], ZWaveS2KexScheme.class,
+        List<ZWaveS2KexScheme> supportedKexSchemesList = parseBitMask(nodeId, payload[3], ZWaveS2KexScheme.class,
                 ZWaveS2KexScheme.class);
         responseTable.put("SUPPORTED_KEX_SCHEMES", supportedKexSchemesList);
 
         // Parse 'Supported ECDH Profiles' (1 byte)
-        List<ZWaveS2ECDHProfile> supportedECDHProfilesList = parseBitMask(payload[4], ZWaveS2ECDHProfile.class,
+        List<ZWaveS2ECDHProfile> supportedECDHProfilesList = parseBitMask(nodeId, payload[4], ZWaveS2ECDHProfile.class,
                 ZWaveS2ECDHProfile.class);
         responseTable.put("SUPPORTED_ECDH_PROFILES", supportedECDHProfilesList);
 
         // Parse 'Requested Keys' (1 byte)
-        List<ZWaveKeyType> requestedKeysList = parseBitMask(payload[5], ZWaveKeyType.class, ZWaveKeyType.class);
+        List<ZWaveKeyType> requestedKeysList = parseBitMask(nodeId, payload[5], ZWaveKeyType.class, ZWaveKeyType.class);
         responseTable.put("REQUESTED_KEYS", requestedKeysList);
 
         logger.debug(
@@ -324,7 +324,7 @@ public class CommandClassSecurity2V1 {
         }
         logger.debug(
                 "NODE {}: SECURITY_2_INC >> NONCE_REPORT sequenceNumber={}, spanOutOfSync={}  mpanOutOfSync={} includesRei={}",
-                nodeId, sequenceNumber, bitmask.get(0), bitmask.get(1), reiWritten);
+                nodeId, sequenceNumber & 0xFF, bitmask.get(0), bitmask.get(1), reiWritten);
         return outputData.toByteArray();
     }
 
@@ -463,16 +463,17 @@ public class CommandClassSecurity2V1 {
             int typebyte = multiByte & 0x3F;
             ZWaveS2EncapsulationExtensionType type = parse(typebyte);
             logger.debug(
-                    "NODE {}: Parsing SECURITY_2_MESSAGE_ENCAPSULATION extension type={} typebyte={} length={} multiByte={} critical={} moreToFollow={}",
-                    nodeId, type, typebyte, length, multiByte, critical, hasPlaintextExtension);
+                    "NODE {}: Parsing SECURITY_2_MESSAGE_ENCAPSULATION extension type={} typebyte=0x{} length={} multiByte=0x{} critical={} moreToFollow={}",
+                    nodeId, type, String.format("%02X", typebyte), length, String.format("%02X", multiByte & 0xFF),
+                    critical, hasPlaintextExtension);
             if (type == null) {
-                logger.error(
-                        "NODE {}: Error parsing SECURITY_2_MESSAGE_ENCAPSULATION: could not determine extension type from typebyte={}",
-                        nodeId, typebyte);
+                logger.debug(
+                        "NODE {}: SECURITY_ERR Error parsing SECURITY_2_MESSAGE_ENCAPSULATION: could not determine extension type from typebyte=0x{}",
+                        nodeId, String.format("%02X", typebyte));
                 return Collections.emptyMap();
             }
             if (type.isEncrypted()) {
-                logger.warn(
+                logger.debug(
                         "NODE {}: Encapsulation Extension Type {} should have been encrypted, but wasn't.  Encapsulation extension ignored.",
                         nodeId, type);
             } else {
@@ -481,8 +482,8 @@ public class CommandClassSecurity2V1 {
                     case SPAN:
                         // Parse the SPAN Extension 3.6.5.3.3.1.1
                         if (length != 18) {
-                            logger.error(
-                                    "NODE {}: Invalid length for SPAN extension, expected=18, found={}.  Encapsulation extension ignored.",
+                            logger.debug(
+                                    "NODE {}: SECURITY_ERR Invalid length for SPAN extension, expected=18, found={}.  Encapsulation extension ignored.",
                                     nodeId, length);
                             // SPAN has the sender nonce, without it, we can't decrypt the payload so we stop
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
@@ -498,25 +499,24 @@ public class CommandClassSecurity2V1 {
                         if (critical) {
                             // CC:009F.01.03.11.008 A receiving node MUST discard the entire command if this flag is set
                             // to ‘1’ and the Type field advertises a value that the receiving node does not support
-                            logger.error(
-                                    "NODE {}: Encapsulation extension type={} is not supported and is marked as critical.  Dropping entire message",
+                            logger.debug(
+                                    "NODE {}: SECURITY_ERR Encapsulation extension type={} is not supported and is marked as critical.  Dropping entire message",
                                     nodeId, type);
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
                         } else {
-                            logger.error("NODE {}: Encapsulation extension type={} is not supported.  Skipping", nodeId,
+                            logger.debug("NODE {}: Encapsulation extension type={} is not supported.  Skipping", nodeId,
                                     type);
                         }
                     default:
                         if (critical) {
                             // CC:009F.01.03.11.008 A receiving node MUST discard the entire command if this flag is set
                             // to ‘1’ and the Type field advertises a value that the receiving node does not support
-                            logger.error(
-                                    "NODE {}: Encapsulation extension type={} is invalid and is marked as critical.  Dropping entire message",
+                            logger.debug(
+                                    "NODE {}: SECURITY_ERR Encapsulation extension type={} is invalid and is marked as critical.  Dropping entire message",
                                     nodeId, type);
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
                         } else {
-                            logger.warn("NODE {}: Invalid encapsulation extension type={}.  Skipping", nodeId, type);
-                            // TODO: DB check OH code standards, should thsi be warn?
+                            logger.debug("NODE {}: Invalid encapsulation extension type={}.  Skipping", nodeId, type);
                         }
                         break;
                 }
@@ -551,7 +551,7 @@ public class CommandClassSecurity2V1 {
      * @param enumClassAsBitmask the same argument as enumClass, required for proper generics handling
      * @return list of the corresponding bitmask enums which were set on the given byte
      */
-    private static <E extends Enum<E>, B extends ZWaveS2BitmaskEnumType> List<B> parseBitMask(byte toParse,
+    private static <E extends Enum<E>, B extends ZWaveS2BitmaskEnumType> List<B> parseBitMask(int nodeId, byte toParse,
             Class<E> enumClass, Class<B> enumClassAsBitmask) {
         BitSet bitSet = BitSet.valueOf(new byte[] { toParse });
         Map<Integer, ZWaveS2BitmaskEnumType> bitMaskLookupTable = ENUM_LOOKUP_CACHE_TABLE.get(enumClass);
@@ -576,8 +576,8 @@ public class CommandClassSecurity2V1 {
             if (set) {
                 B enumValue = (B) bitMaskLookupTable.get(i);
                 if (enumValue == null) {
-                    logger.error("Unsupported bit set on {} at position {} for byte 0x{}", enumClass.getSimpleName(), i,
-                            String.format("%02X ", toParse));
+                    logger.debug("NODE {}: Unsupported bit set on {} at position {} for byte 0x{}", nodeId,
+                            enumClass.getSimpleName(), i, String.format("%02X", toParse & 0xFF));
                 } else {
                     parsedList.add(enumValue);
                 }
