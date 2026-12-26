@@ -153,7 +153,6 @@ public class ZWaveNode {
     // This is only false during
     @XStreamOmitField
     private AtomicBoolean isSecurityEnabled = new AtomicBoolean(true);
-    // private volatile ZWaveSecurityCommandClass securityCommandClass = null; // TODO: delete
 
     /**
      * Constructor. Creates a new instance of the ZWaveNode class.
@@ -1525,15 +1524,6 @@ public class ZWaveNode {
     public void setInclusionTimer() {
         inclusionTimer = System.nanoTime();
     }
-
-    // TODO: delete
-    // public ZWaveSecurityCommandClass getSecurityCommandClass() {
-    // return securityCommandClass;
-    // }
-    //
-    // public void setSecurityCommandClass(ZWaveSecurityCommandClass securityCommandClass) {
-    // this.securityCommandClass = securityCommandClass;
-    // }
 
     /**
      * Sets the device as awake if the device is normally not listening.

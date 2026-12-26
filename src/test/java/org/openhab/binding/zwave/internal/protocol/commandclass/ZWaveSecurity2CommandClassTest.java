@@ -19,6 +19,7 @@ import java.security.SecureRandom;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 import javax.crypto.SecretKey;
@@ -45,6 +46,7 @@ import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOp
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2EncapsulationExtensionType;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2FailType;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2KexScheme;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 
@@ -252,11 +254,11 @@ public class ZWaveSecurity2CommandClassTest {
         ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
         deviceSide.deriveTempKeysFromPrk(HEX.parseHex("00000000000000000000000000000000"));
         deviceSide.spanStorage.establish(ZWaveKeyType.S2_TEMP, instantiateSpan(deviceSide, ZWaveKeyType.S2_TEMP));
-        byte[] encapsulated = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
-                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
 
         byte[] previousRei = controllerSide.lastREISentToNode;
         for (int i = 1; i <= 3; i++) {
+            byte[] encapsulated = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
+                    Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
             assertNull(controllerSide.decapsulateSecurityMessage(encapsulated));
             // CC:009F.01.00.11.01D a NONCE_REPORT with SOS and a new REI is sent to resync the SPAN
             Mockito.verify(controller, Mockito.times(i)).enqueueNonce(Mockito.any());
@@ -268,7 +270,9 @@ public class ZWaveSecurity2CommandClassTest {
         }
 
         // Give up after the maximum number of resyncs
-        assertNull(controllerSide.decapsulateSecurityMessage(encapsulated));
+        byte[] finalEncapsulated = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
+                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
+        assertNull(controllerSide.decapsulateSecurityMessage(finalEncapsulated));
         Mockito.verify(controller, Mockito.times(3)).enqueueNonce(Mockito.any());
         assertFalse(controllerSide.continueSecureInclusion.get());
     }
@@ -455,6 +459,57 @@ public class ZWaveSecurity2CommandClassTest {
         assertFalse(s2.isNonceAvailable());
         assertEquals(List.of(ZWaveKeyType.S2_AUTHENTICATED), s2.candidateKeysForNewSpan());
         assertThrows(ZWaveCryptoException.class, () -> s2.ccmKeyFor(ZWaveKeyType.S2_TEMP));
+    }
+
+    @Test
+    public void testDecapsulateDropsDuplicateSequenceNumber() throws Exception {
+        ZWaveSecurity2CommandClass controllerSide = buildZWaveSecurity2CommandClass();
+        controllerSide.setNetworkKeys(CryptoInitTestHelper.keys);
+        controllerSide.setIsPairing(true);
+        controllerSide.pairingKeyInUse = ZWaveKeyType.S2_AUTHENTICATED;
+        controllerSide.lastREISentToNode = REI.clone();
+
+        ZWaveSecurity2CommandClass deviceSide = buildDeviceSide();
+        deviceSide.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED));
+        deviceSide.spanStorage.establish(ZWaveKeyType.S2_AUTHENTICATED, instantiateSpan(ZWaveKeyType.S2_AUTHENTICATED));
+
+        byte[] first = deviceSide.securelyEncapsulateTransaction(PLAINTEXT,
+                Collections.singletonMap(ZWaveS2EncapsulationExtensionType.SPAN, SEI));
+        assertArrayEquals(PLAINTEXT, controllerSide.decapsulateSecurityMessage(first));
+        // Duplicate sequence number is dropped without disturbing the established SPAN
+        assertNull(controllerSide.decapsulateSecurityMessage(first));
+        assertTrue(controllerSide.spanStorage.isEstablishedFor(ZWaveKeyType.S2_AUTHENTICATED));
+
+        byte[] second = deviceSide.securelyEncapsulateTransaction(PLAINTEXT, Collections.emptyMap());
+        assertArrayEquals(PLAINTEXT, controllerSide.decapsulateSecurityMessage(second));
+    }
+
+    @Test
+    public void testValidateKexReportCsaBitRequiresAuthenticatedKey() throws Exception {
+        // CSA=1 (flags=0x02), KEX Scheme 1 (0x02), Curve25519 (0x01), Requested Keys = S2 Unauthenticated + S0 (0x81)
+        ZWaveSecurity2CommandClass rejected = buildZWaveSecurity2CommandClass();
+        rejected.setIsPairing(true);
+        rejected.handleSecurity2KexReport(new ZWaveCommandClassPayload(HEX.parseHex("9f0502020181")), 0);
+        assertFalse(rejected.continueSecureInclusion.get());
+        assertNotNull(rejected.getProtocolViolationException());
+        assertEquals(Optional.of(ZWaveS2FailType.KEX_FAIL_KEX_KEY),
+                rejected.getProtocolViolationException().getFailType());
+
+        // CSA=1 with S2 Authenticated (0x02) is allowed
+        ZWaveSecurity2CommandClass acceptedAuth = buildZWaveSecurity2CommandClass();
+        acceptedAuth.setIsPairing(true);
+        acceptedAuth.handleSecurity2KexReport(new ZWaveCommandClassPayload(HEX.parseHex("9f0502020102")), 0);
+        assertTrue(acceptedAuth.continueSecureInclusion.get());
+        assertNull(acceptedAuth.getProtocolViolationException());
+        assertNotNull(acceptedAuth.waitForKexReportFromNode(TimeUnit.SECONDS, 1));
+
+        // CSA=1 with S2 Access Control (0x04) is allowed
+        ZWaveSecurity2CommandClass acceptedAccess = buildZWaveSecurity2CommandClass();
+        acceptedAccess.setIsPairing(true);
+        acceptedAccess.handleSecurity2KexReport(new ZWaveCommandClassPayload(HEX.parseHex("9f0502020104")), 0);
+        assertTrue(acceptedAccess.continueSecureInclusion.get());
+        assertNull(acceptedAccess.getProtocolViolationException());
+        assertNotNull(acceptedAccess.waitForKexReportFromNode(TimeUnit.SECONDS, 1));
     }
 
     /**

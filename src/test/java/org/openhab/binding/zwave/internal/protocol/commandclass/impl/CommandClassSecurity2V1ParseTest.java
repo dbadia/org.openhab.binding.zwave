@@ -14,6 +14,7 @@ package org.openhab.binding.zwave.internal.protocol.commandclass.impl;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -87,5 +88,11 @@ public class CommandClassSecurity2V1ParseTest {
         ZWaveKexData kexReport = new ZWaveKexData(false, (List<ZWaveS2KexScheme>) response.get("SUPPORTED_KEX_SCHEMES"),
                 (List<ZWaveS2ECDHProfile>) response.get("SUPPORTED_ECDH_PROFILES"), requestedKeys);
         assertArrayEquals(HEX.parseHex("9f0501020184"), CommandClassSecurity2V1.buildKexReport(29, kexReport));
+    }
+
+    @Test
+    public void testBuildNetworkKeyReportRejectsInvalidKeyLength() {
+        assertThrows(IOException.class,
+                () -> CommandClassSecurity2V1.buildNetworkKeyReport(2, ZWaveKeyType.S2_AUTHENTICATED, new byte[15]));
     }
 }

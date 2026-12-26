@@ -532,7 +532,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         boolean hasExtension = (boolean) response.get("HAS_PLAINTEXT_EXTENSION");
         boolean hasEncryptedExtension = (boolean) response.get("HAS_ENCRYPTED_EXTENSION");
         int sequenceNumber = (int) response.get("SEQUENCE");
-        // TODO: validate sequence
+        if (validateCounter(sequenceNumber) == false) {
+            // Counter was identical to one which was recently received, ignore it
+            return null;
+        }
         byte[] senderEntrophyInput = (byte[]) response.get("SPAN_SENDER_ENTROPHY");
         /*
          * CC:009F.01.00.11.00B This field MUST contain all non-encrypted extension objects.
@@ -962,8 +965,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         if (csaBit == null) {
             throw new ZWaveProtocolViolationException("KEX_REPORT csa bit was null");
         }
-        // TODO: DB validate CSA bit as follows
-        /**
+        /*
          * CC:009F.01.05.11.019 This flag MUST be set to 0 if none of the S2 Authenticated and S2 Access Control
          * Security Classes are requested
          *
@@ -972,6 +974,11 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
          * CC:009F.01.05.11.01B This flag MUST be set to 1 by a node only if it has been OTA firmware upgraded to
          * support S2 and requests S2 Authenticated or S2 Access Control Security Class
          */
+        if (csaBit && requestedKeyTypeList.stream().anyMatch(ZWaveKeyType::isAuthenticated) == false) {
+            throw new ZWaveProtocolViolationException(
+                    "KEX_REPORT CSA bit set but no authenticated key requested " + requestedKeyTypeList,
+                    ZWaveS2FailType.KEX_FAIL_KEX_KEY);
+        }
 
         // ECHO bit
         if (echoBit == null) {
@@ -1380,7 +1387,8 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         logger.debug("NODE {}: received message with counter={} duplicateSequenceCounterQueue={}",
                 getNode().getNodeId(), counterFromMessage, duplicateSequenceCounterQueue);
         if (duplicateSequenceCounterQueue.contains(counterFromMessage)) {
-            logger.warn("NODE {}: dropping duplicate message with counter {}", getNode().getNodeId());
+            logger.warn("NODE {}: dropping duplicate message with counter {}", getNode().getNodeId(),
+                    counterFromMessage);
             return false;
         } else {
             duplicateSequenceCounterQueue.add(counterFromMessage);

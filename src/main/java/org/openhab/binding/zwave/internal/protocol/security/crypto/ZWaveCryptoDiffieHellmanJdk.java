@@ -25,15 +25,6 @@ import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHPro
  *
  */
 class ZWaveCryptoDiffieHellmanJdk {
-    /**
-     * X25519 actually seems like a better fix as it's definition is 'Generates keypairs for Diffie-Hellman key
-     * agreement with Curve25519 as defined in RFC 7748.'
-     * But using X25519 didn't work in our testing, XDH did. XDH is defined as a more generic 'Diffie-Hellman key
-     * agreement with elliptic curves as defined in RFC 7748.'
-     * TODO: DB delete this if we stay with X25519
-     *
-     * @see https://docs.oracle.com/en/java/javase/17/docs/specs/security/standard-names.html#keymanagerfactory-algorithms
-     */
     private static final String ALGORITHM = "X25519";
     private static final NamedParameterSpec EC25519_SPEC = new NamedParameterSpec(ALGORITHM);
     private static final String XDC_X509_HEADER = "302a300506032b656e032100";

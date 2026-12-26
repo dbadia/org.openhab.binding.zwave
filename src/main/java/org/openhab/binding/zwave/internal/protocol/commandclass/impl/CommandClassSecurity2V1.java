@@ -135,9 +135,7 @@ public class CommandClassSecurity2V1 {
 
         // Network key (16 bytes)
         if (keybytes.length != 16) {
-            logger.warn("NODE {}: Invalid key size for network key of {}, please report this error", nodeId,
-                    keybytes.length);
-            throw new IllegalStateException("Invalid key size for network key " + keybytes.length); // TODO: DB delete
+            throw new IOException("Invalid key size for network key " + keybytes.length);
         }
         outputData.write(keybytes);
         logger.debug("NODE {}: SECURITY_2_INC >> NETWORK_KEY_REPORT keyType={} keybytes.len={}", nodeId, keyType,
@@ -204,8 +202,7 @@ public class CommandClassSecurity2V1 {
     }
 
     public static Map<String, Object> parsePublicKeyReport(int nodeId, byte[] payload) {
-        logger.trace("NODE {}: Parsing PUBLIC_KEY_REPORT: {}", nodeId, SerialMessage.bb2hex(payload)); // TODO: DB trace
-                                                                                                       // of remove
+        logger.trace("NODE {}: Parsing PUBLIC_KEY_REPORT: {}", nodeId, SerialMessage.bb2hex(payload));
         Map<String, Object> responseTable = new ConcurrentHashMap<String, Object>();
 
         // Parse 'Including node'
@@ -516,7 +513,6 @@ public class CommandClassSecurity2V1 {
                             return null; // fail silently since this is not in Table 11, Security 2 bootstrapping
                         } else {
                             logger.warn("NODE {}: Invalid encapsulation extension type={}.  Skipping", nodeId, type);
-                            // TODO: DB check OH code standards, should thsi be warn?
                         }
                         break;
                 }

@@ -143,7 +143,6 @@ public class ZWaveNodeInitStageAdvancer {
 
     private static final ZWaveNodeSerializer nodeSerializer = new ZWaveNodeSerializer();
     private static final long INCLUSION_TIMER_20_SEC_NANOS = TimeUnit.SECONDS.toNanos(20);
-    private static final long INCLUSION_TIMER_20_SEC_NANOS_OLD = 20000000000L; // TODO: revert of delete
 
     private final ZWaveNode node;
     private final ZWaveController controller;
@@ -529,7 +528,6 @@ public class ZWaveNodeInitStageAdvancer {
 
         // Check if we want to perform a secure inclusion...
         boolean doSecureInclusion = false;
-        // TODO: DB remove
         logger.debug("NODE {}: secureInclusionMode={}", node.getNodeId(), controller.getSecureInclusionMode());
 
         switch (controller.getSecureInclusionMode()) {
@@ -913,12 +911,6 @@ public class ZWaveNodeInitStageAdvancer {
                 // Step 13. B->A : Nonce Get : Node B requests a Nonce from Node A that will allow Node B to send
                 // messages securely using the Temporary Symmetric Key.
                 // -> Received NONCE_GET above, was command class able to queue the NONCE_REPORT?
-
-                // TODO: DB OLD delete
-                // Set the security2CommandClass on the node so messages will be encapsulated/encrypted from here on
-                // (Nonce Report is automatically exempt, so it is OK to enable even if we didn't receive NONCE_GET and
-                // respond with NONCE_REPORT yet)
-                // node.setSecurityCommandClass(security2CommandClass);
 
                 // Note that these is an inherit race condition where the node may have sent the encrypted KEX_REPORT
                 // before we enabled security, resulting in the message being dropped. The spec accounts for this by
