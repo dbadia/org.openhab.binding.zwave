@@ -139,12 +139,17 @@ public class ZWaveDoorLockCommandClass extends ZWaveCommandClass
                 "NODE {}: Door-Lock state report - lockState={}, handlesMode={}, doorCondition={}, timeoutMinutes={}, timeoutSeconds={}",
                 getNode().getNodeId(), doorLockState.label, handlesMode, doorCondition, statusTimeoutMinutes,
                 statusTimeoutSeconds);
-        ZWaveCommandClassValueEvent zEvent = new ZWaveCommandClassValueEvent(getNode().getNodeId(), endpoint,
-                CommandClass.COMMAND_CLASS_DOOR_LOCK, lockMode, Type.DOOR_LOCK_STATE);
-        getController().notifyEventListeners(zEvent);
-        zEvent = new ZWaveCommandClassValueEvent(getNode().getNodeId(), endpoint, CommandClass.COMMAND_CLASS_DOOR_LOCK,
-                doorCondition, Type.DOOR_CONDITION);
-        getController().notifyEventListeners(zEvent);
+        // V3+ reports the target mode and the time to reach it; while the bolt is still moving the current mode is the
+        // previous state, so only the final report (or the lock's notification) updates the lock state
+        if (payload.getPayloadLength() > 8 && payload.getPayloadByte(7) != lockMode && payload.getPayloadByte(8) != 0) {
+            logger.debug("NODE {}: Door-Lock moving to mode 0x{}, ignoring current lockState", getNode().getNodeId(),
+                    Integer.toHexString(payload.getPayloadByte(7)));
+        } else {
+            getController().notifyEventListeners(new ZWaveCommandClassValueEvent(getNode().getNodeId(), endpoint,
+                    CommandClass.COMMAND_CLASS_DOOR_LOCK, lockMode, Type.DOOR_LOCK_STATE));
+        }
+        getController().notifyEventListeners(new ZWaveCommandClassValueEvent(getNode().getNodeId(), endpoint,
+                CommandClass.COMMAND_CLASS_DOOR_LOCK, doorCondition, Type.DOOR_CONDITION));
     }
 
     /**
