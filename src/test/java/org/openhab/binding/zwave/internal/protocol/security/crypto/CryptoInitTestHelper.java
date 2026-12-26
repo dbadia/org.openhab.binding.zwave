@@ -27,7 +27,7 @@ public class CryptoInitTestHelper {
             SecureRandom prng = new SecureRandom(); // for testing, just use this since it's fast
             cryptoOperations = new ZWaveCryptoOperations(tempKeys, new ZWaveCryptoAesAeadCcmBouncyCastle(),
                     new ZWaveCryptoAesCtrDrbgImpl(), diffieHellmanProvider, prng);
-            ZWaveCryptoOperationsFactory.instance = cryptoOperations;
+            ZWaveCryptoOperationsFactory.setInstanceForTesting(cryptoOperations);
             keys = tempKeys;
         }
     }

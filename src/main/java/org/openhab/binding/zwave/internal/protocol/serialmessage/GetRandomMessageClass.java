@@ -47,7 +47,9 @@ public class GetRandomMessageClass extends ZWaveCommandProcessor {
             SerialMessage incomingMessage) throws ZWaveSerialMessageException {
         logger.trace("Handle Message Get Random - Length {}", incomingMessage.getMessagePayload().length);
 
-        logger.debug("GET_RANDOM result = {}", SerialMessage.bb2hex(incomingMessage.getMessagePayload()));
+        // Don't log the payload, it's used to seed the S2 PRNG
+        logger.debug("GET_RANDOM result = {}, {} bytes", incomingMessage.getMessagePayloadByte(0),
+                incomingMessage.getMessagePayload().length - 1);
         transaction.setTransactionComplete();
         boolean success = incomingMessage.getMessagePayloadByte(0) == 1;
         if (success && incomingMessage.getMessagePayload().length > 1) {
@@ -68,5 +70,4 @@ public class GetRandomMessageClass extends ZWaveCommandProcessor {
         }
         return randomBytes;
     }
-
 }

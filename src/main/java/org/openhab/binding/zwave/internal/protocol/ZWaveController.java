@@ -30,7 +30,6 @@ import org.openhab.binding.zwave.internal.protocol.ZWaveDeviceClass.Basic;
 import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionState;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiInstanceCommandClass;
-import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveNoOperationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurityCommandClass;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveInclusionEvent;
@@ -320,11 +319,11 @@ public class ZWaveController {
                 apiCapabilities = ((SerialApiGetCapabilitiesMessageClass) processor).getApiCapabilities();
 
                 boolean supportsRandom = apiCapabilities.contains(SerialMessage.SerialMessageClass.GetRandom);
+                hardwareRngCoordinator = new ZWaveCryptoHardwareRngCoordinator(supportsRandom);
+                ZWaveCryptoOperationsFactory.setHardwareRngCoordinator(hardwareRngCoordinator);
                 if (supportsRandom) {
                     enqueue(new GetRandomMessageClass().doRequest(ZWaveCryptoOperations.RNG_ENTROPY_BYTE_LENGTH));
                 }
-                hardwareRngCoordinator = new ZWaveCryptoHardwareRngCoordinator(supportsRandom);
-                ZWaveCryptoOperationsFactory.setHardwareRngCoordinator(hardwareRngCoordinator);
 
                 enqueue(new SerialApiGetInitDataMessageClass().doRequest());
                 break;
@@ -338,7 +337,9 @@ public class ZWaveController {
                 new ZWaveInitWaitThread(initList).start();
                 break;
             case GetRandom:
-                hardwareRngCoordinator.analyzeResponse((GetRandomMessageClass) processor);
+                if (hardwareRngCoordinator != null) {
+                    hardwareRngCoordinator.analyzeResponse((GetRandomMessageClass) processor);
+                }
                 break;
             default:
                 break;

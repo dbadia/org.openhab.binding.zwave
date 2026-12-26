@@ -32,8 +32,22 @@ public class ZWaveCryptoAesCtrDrbgImpl {
 
     public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(SecureRandom entropyRandom,
             boolean makePredictionResistant) throws ZWaveCryptoException {
+        return buildAesCounterModeDeterministicRandomNumberGenerator(entropyRandom, null, makePredictionResistant);
+    }
+
+    /**
+     * @param hardwareEntropy random bytes from the controller's hardware RNG, XORed into the entropy input from
+     *            entropyRandom so the seed is at least as strong as the stronger of the two sources
+     */
+    public SecureRandom buildAesCounterModeDeterministicRandomNumberGenerator(SecureRandom entropyRandom,
+            byte @Nullable [] hardwareEntropy, boolean makePredictionResistant) throws ZWaveCryptoException {
         byte[] entropy = new byte[SEED_LENGTH_BYTES];
         entropyRandom.nextBytes(entropy);
+        if (hardwareEntropy != null) {
+            for (int i = 0; i < Math.min(entropy.length, hardwareEntropy.length); i++) {
+                entropy[i] ^= hardwareEntropy[i];
+            }
+        }
         return build(entropy, ZERO_PERSONALIZATION_STRING, makePredictionResistant ? entropyRandom : null);
     }
 

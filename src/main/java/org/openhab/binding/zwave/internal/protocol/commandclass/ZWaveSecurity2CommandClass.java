@@ -49,7 +49,6 @@ import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetwork
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSpanStorage;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
-import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperationsFactory;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2EncapsulationExtensionType;
@@ -326,7 +325,6 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     public ZWaveSecurity2CommandClass(ZWaveNode node, ZWaveController controller, ZWaveEndpoint endpoint) {
         super(node, controller, endpoint);
-        ZWaveCryptoOperationsFactory.getCryptoProvider();
     }
 
     /**

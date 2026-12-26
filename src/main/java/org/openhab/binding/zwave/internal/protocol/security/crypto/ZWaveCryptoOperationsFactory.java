@@ -2,8 +2,12 @@ package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
+import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,82 +17,102 @@ import com.google.common.annotations.VisibleForTesting;
 public class ZWaveCryptoOperationsFactory {
     private static final Logger logger = LoggerFactory.getLogger(ZWaveCryptoOperationsFactory.class);
 
-    private static final Object rngSetLockLock = new Object();
+    /** How long callers wait for crypto init to finish before S2 operations fail */
+    static final long PROVIDER_TIMEOUT_SECONDS = 60;
+    /** How long init waits for the controller to report its capabilities (i.e. the controller to start) */
+    private static final long CONTROLLER_START_TIMEOUT_SECONDS = 300;
+    /** How long init waits for the controller GetRandom reply once the controller has started */
+    private static final long CONTROLLER_RANDOM_TIMEOUT_SECONDS = 30;
+
     private static final Object initLock = new Object();
 
-    private static volatile ZWaveCryptoHardwareRngCoordinator hardwareRngCoordinator = null;
-    @VisibleForTesting
-    protected static ZWaveCryptoOperations instance = null;
-
-    private static Exception initException = null;
+    private static volatile CompletableFuture<ZWaveCryptoHardwareRngCoordinator> hardwareRngCoordinatorFuture = new CompletableFuture<>();
+    private static volatile CompletableFuture<ZWaveCryptoOperations> instanceFuture = new CompletableFuture<>();
+    private static boolean initInProgress = false;
 
     /**
-     * Initializes system crypto per the zwave spec. May be slow depending on the system to gather entropy
+     * Initializes system crypto per the zwave spec. May be slow depending on the system to gather entropy. Callers of
+     * {@link #getCryptoProvider()} wait for this to complete. If a previous init failed, it is retried.
      */
     public static void initFromConfig(ZWaveSecurityNetworkKeys networkSecurityKeysFromConfig) {
         logger.debug("initFromConfig starting");
+        CompletableFuture<ZWaveCryptoOperations> future;
         synchronized (initLock) {
-            logger.debug("initFromConfig in2");
-            if (instance != null) {
+            if (initInProgress || isInitialized()) {
                 throw new ZWaveCryptoRuntimeException(
                         "ZWaveCryptoOperationsFactory.initFromConfig should only be called once");
-            } else {
-                InitStopWatch stopWatch = new InitStopWatch();
-                try {
-                    final ZWaveCryptoAesAeadCcmBouncyCastle aeadCcmProvider = new ZWaveCryptoAesAeadCcmBouncyCastle();
-                    final ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider = new ZWaveCryptoAesCtrDrbgImpl();
-                    final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
-                    stopWatch.reset();
-                    SecureRandom entropyRandom = waitForHardwareBaseEntropy();
-                    SecureRandom prng = initPrngAccordingToZwaveSpec(ctrDrbgProvider, entropyRandom);
-                    logger.debug("crypto init timing: {}", stopWatch.stop("prng"));
-                    instance = new ZWaveCryptoOperations(networkSecurityKeysFromConfig, aeadCcmProvider,
-                            ctrDrbgProvider, diffieHellmanProvider, prng);
-                } catch (ZWaveCryptoException | RuntimeException e) {
-                    initException = e;
-                    throw new ZWaveCryptoRuntimeException("Error during crypto init", e);
-                } finally {
-                    logger.debug("initFromConfig: notifyAll");
-                    initLock.notifyAll();
-                    logger.debug("initFromConfig ZWave crypto init timings: {}", stopWatch.toString());
-                }
             }
+            if (instanceFuture.isCompletedExceptionally()) {
+                instanceFuture = new CompletableFuture<>();
+            }
+            future = instanceFuture;
+            initInProgress = true;
+        }
+        InitStopWatch stopWatch = new InitStopWatch();
+        try {
+            final ZWaveCryptoAesAeadCcmBouncyCastle aeadCcmProvider = new ZWaveCryptoAesAeadCcmBouncyCastle();
+            final ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider = new ZWaveCryptoAesCtrDrbgImpl();
+            final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
+            stopWatch.reset();
+            byte[] controllerEntropy = waitForControllerEntropy();
+            SecureRandom entropyRandom = buildOsEntropySource();
+            SecureRandom prng = initPrngAccordingToZwaveSpec(ctrDrbgProvider, entropyRandom, controllerEntropy);
+            logger.debug("crypto init timing: {}", stopWatch.stop("prng"));
+            future.complete(new ZWaveCryptoOperations(networkSecurityKeysFromConfig, aeadCcmProvider, ctrDrbgProvider,
+                    diffieHellmanProvider, prng));
+        } catch (ZWaveCryptoException | RuntimeException e) {
+            future.completeExceptionally(e);
+            throw new ZWaveCryptoRuntimeException("Error during crypto init", e);
+        } finally {
+            synchronized (initLock) {
+                initInProgress = false;
+            }
+            logger.debug("initFromConfig ZWave crypto init timings: {}", stopWatch.toString());
         }
     }
 
     /**
      * CC:009F.01.00.11.017 The entropy_input [26] for instantiating the PRNG MUST be generated by a truly random
      * source, e.g. white radio noise. The PRNG MUST be hardware seeded.
+     * <p/>
+     * Returns the random bytes from the controller's hardware RNG, or null if the controller doesn't support
+     * GetRandom or the request failed, in which case only the OS entropy source is used
      */
-    private static SecureRandom waitForHardwareBaseEntropy() throws ZWaveCryptoException {
-        InitStopWatch stopWatch = new InitStopWatch();
-        synchronized (rngSetLockLock) {
-            while (ZWaveCryptoOperationsFactory.hardwareRngCoordinator == null) {
-                try {
-                    rngSetLockLock.wait();
-                    logger.debug("rngSetLockLock woke up {}", Thread.currentThread().getName());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new ZWaveCryptoException("Interrupted while waiting for hardware RNG coordinator", e);
-                }
-            }
+    private static byte @Nullable [] waitForControllerEntropy() throws ZWaveCryptoException {
+        ZWaveCryptoHardwareRngCoordinator coordinator = awaitFuture(hardwareRngCoordinatorFuture,
+                CONTROLLER_START_TIMEOUT_SECONDS, "the controller to start");
+        if (!coordinator.isSupportsRandom()) {
+            logger.info("Controller doesn't support GetRandom, seeding the S2 PRNG from the OS entropy source only");
+            return null;
         }
+        try {
+            byte[] randomBytes = coordinator.waitForRandom(TimeUnit.SECONDS, CONTROLLER_RANDOM_TIMEOUT_SECONDS);
+            logger.debug("Received {} bytes from the controller hardware RNG", randomBytes.length);
+            return randomBytes;
+        } catch (ZWaveCryptoException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw e;
+            }
+            logger.warn("Controller GetRandom failed, seeding the S2 PRNG from the OS entropy source only: {}",
+                    e.getMessage());
+            return null;
+        }
+    }
+
+    private static SecureRandom buildOsEntropySource() {
+        InitStopWatch stopWatch = new InitStopWatch();
         SecureRandom entropyGenerator;
-        stopWatch.reset();
         try {
             entropyGenerator = SecureRandom.getInstanceStrong();
             logger.debug("security init timing: {}", stopWatch.stop("SecureRandom.getInstanceStrong"));
         } catch (NoSuchAlgorithmException e) {
             logger.debug(
-                    "waitForHardwareBaseEntropy: error during init of SecureRandom.getInstanceStrong(), failing back to new SecureRandom()",
+                    "buildOsEntropySource: error during init of SecureRandom.getInstanceStrong(), failing back to new SecureRandom()",
                     e);
             stopWatch.reset();
             entropyGenerator = new SecureRandom();
             logger.debug("security init timing: {}", stopWatch.stop("SecureRandom()"));
         }
-
-        logger.debug(
-                "hardwareBaseEntropy: returning SecureRandom bytes " + stopWatch.stop("waitForHardwareBaseEntropy"));
         return entropyGenerator;
     }
 
@@ -111,10 +135,10 @@ public class ZWaveCryptoOperationsFactory {
      * noise. The PRNG MUST be hardware seeded.
      */
     private static SecureRandom initPrngAccordingToZwaveSpec(ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider,
-                                                             SecureRandom entropyRandom) throws ZWaveCryptoException {
+            SecureRandom entropyRandom, byte @Nullable [] controllerEntropy) throws ZWaveCryptoException {
         InitStopWatch stopWatch = new InitStopWatch();
         SecureRandom random = ctrDrbgProvider.buildAesCounterModeDeterministicRandomNumberGenerator(entropyRandom,
-                true);
+                controllerEntropy, true);
         stopWatch.stop("initPrngAccordingToZwaveSpec");
         // Use it to ensure it works correctly
         random.nextBytes(new byte[1]);
@@ -122,44 +146,54 @@ public class ZWaveCryptoOperationsFactory {
     }
 
     /**
-     * Returns the singleton instance - may block if initialization is still underway
+     * Returns the singleton instance. Waits up to {@link #PROVIDER_TIMEOUT_SECONDS} if initialization is still
+     * underway.
+     *
+     * @throws ZWaveCryptoRuntimeException if initialization failed, timed out or the wait was interrupted
      */
     public static ZWaveCryptoOperations getCryptoProvider() {
-        synchronized (initLock) {
-            if (initException != null) {
-                logger.warn("Crypto initialization failed, S2 security will not work because of {}",
-                        initException.getMessage());
-                return null;
-            }
-            long startTime = System.currentTimeMillis();
-            // TODO: DB not sure about this while loop, see what's done elsewhere
-            while (instance == null) { // per Java Concurrency in Practice by Brian Goetz
-                try {
-                    initLock.wait(15000);
-                } catch (InterruptedException e) {
-                    logger.debug("Caught InterruptedException while waiting for initLock, contining to wait: {}",
-                            e.getMessage());
-                }
-                logger.debug("getCryptoProvider(); still waiting after {} seconds",
-                        (TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis() - startTime)),
-                        new ZWaveCryptoException("getCryptoProvider(); still waiting after {} seconds"));
-                // TODO: DB give up after a cert time?
-            }
-            return instance;
+        try {
+            return awaitFuture(instanceFuture, PROVIDER_TIMEOUT_SECONDS, "crypto initialization");
+        } catch (ZWaveCryptoException e) {
+            throw new ZWaveCryptoRuntimeException("S2 crypto is not available: " + e.getMessage(), e);
+        }
+    }
+
+    static <T> T awaitFuture(CompletableFuture<T> future, long timeoutSeconds, String description)
+            throws ZWaveCryptoException {
+        try {
+            return future.get(timeoutSeconds, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ZWaveCryptoException("Interrupted while waiting for " + description, e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            throw new ZWaveCryptoException(description + " failed: " + cause.getMessage(), cause);
+        } catch (TimeoutException e) {
+            throw new ZWaveCryptoException("Timed out after " + timeoutSeconds + " seconds waiting for " + description);
         }
     }
 
     public static void setHardwareRngCoordinator(ZWaveCryptoHardwareRngCoordinator hardwareRngCoordinator) {
-        synchronized (rngSetLockLock) {
-            ZWaveCryptoOperationsFactory.hardwareRngCoordinator = hardwareRngCoordinator;
-            logger.debug("rngSetLockLock.notifyAll() {}", Thread.currentThread().getName());
-            rngSetLockLock.notifyAll();
+        synchronized (initLock) {
+            // A restarted controller replaces the coordinator of the previous one
+            if (!hardwareRngCoordinatorFuture.complete(hardwareRngCoordinator)) {
+                hardwareRngCoordinatorFuture = CompletableFuture.completedFuture(hardwareRngCoordinator);
+            }
         }
     }
 
     public static boolean isInitialized() {
+        CompletableFuture<ZWaveCryptoOperations> future = instanceFuture;
+        return future.isDone() && !future.isCompletedExceptionally();
+    }
+
+    @VisibleForTesting
+    static void setInstanceForTesting(ZWaveCryptoOperations cryptoOperations) {
         synchronized (initLock) {
-            return instance != null;
+            if (!instanceFuture.complete(cryptoOperations)) {
+                instanceFuture = CompletableFuture.completedFuture(cryptoOperations);
+            }
         }
     }
 
