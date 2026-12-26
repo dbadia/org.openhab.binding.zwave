@@ -848,7 +848,13 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             byte[] cipherBytes = getCryptoProvider().encryptWithAesCcm(dataToEncrypt.toByteArray(), encryptionKey,
                     keyTypeInUse, iv, aad);
             outputData.write(cipherBytes);
-            logger.debug("NODE {}: SECURITY_TXD {}", getNode().getNodeId(), SerialMessage.bb2hex(payload));
+            if (payload.length >= 3 && (payload[0] & 0xFF) == COMMAND_CLASS_KEY
+                    && (payload[1] & 0xFF) == SECURITY_2_NETWORK_KEY_REPORT) {
+                logger.debug("NODE {}: SECURITY_TXD {}[REDACTED]", getNode().getNodeId(),
+                        SerialMessage.bb2hex(Arrays.copyOf(payload, 3)));
+            } else {
+                logger.debug("NODE {}: SECURITY_TXD {}", getNode().getNodeId(), SerialMessage.bb2hex(payload));
+            }
             return outputData.toByteArray();
         } catch (ZWaveCryptoException | IOException e) {
             logger.error("NODE {}: Error encapsulating security message with COMMAND_CLASS_SECURITY_2",
