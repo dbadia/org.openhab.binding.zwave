@@ -18,13 +18,9 @@ import javax.crypto.KeyAgreement;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2ECDHProfile;
 
 /**
- * Java does not support ECDH Curve25519 with key agreement until Java 11; this implementation relies on
- * https://github.com/signalapp/curve25519-java
- *
  * @author Dave Badia
- *
  */
-class ZWaveCryptoDiffieHellmanJdk {
+class ZWaveCryptoDiffieHellman {
     private static final String ALGORITHM = "X25519";
     private static final NamedParameterSpec EC25519_SPEC = new NamedParameterSpec(ALGORITHM);
     private static final String XDC_X509_HEADER = "302a300506032b656e032100";

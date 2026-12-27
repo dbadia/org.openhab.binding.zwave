@@ -14,14 +14,8 @@ public enum ZWaveS2ECDHProfile implements ZWaveS2BitmaskEnumType {
      */
     Curve25519(0, 32);
 
-    private static Map<String, ZWaveS2ECDHProfile> lookupTable = new ConcurrentHashMap<>();
-
     private final int bitPosition;
     private final int publicKeyLengthInBytes;
-
-    public static ZWaveS2ECDHProfile lookup(String requestedKeyString) {
-        return lookupTable.get(requestedKeyString);
-    }
 
     private ZWaveS2ECDHProfile(int bitPosition, int publicKeyLengthInBytes) {
         this.bitPosition = bitPosition;

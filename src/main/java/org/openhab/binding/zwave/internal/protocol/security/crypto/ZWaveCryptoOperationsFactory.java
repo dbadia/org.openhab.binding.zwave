@@ -52,7 +52,7 @@ public class ZWaveCryptoOperationsFactory {
         try {
             final ZWaveCryptoAesAeadCcm aeadCcmProvider = new ZWaveCryptoAesAeadCcm();
             final ZWaveCryptoAesCtrDrbg ctrDrbgProvider = new ZWaveCryptoAesCtrDrbg();
-            final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
+            final ZWaveCryptoDiffieHellman diffieHellmanProvider = new ZWaveCryptoDiffieHellman();
             stopWatch.reset();
             byte[] controllerEntropy = waitForControllerEntropy();
             SecureRandom entropyRandom = buildOsEntropySource();

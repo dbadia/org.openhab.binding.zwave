@@ -31,7 +31,7 @@ public class ZWaveCryptoDiffieHellmanTest {
         assertEquals(generated1, generated2);
 
         // Now do the same from 32 bytes
-        ZWaveCryptoDiffieHellmanJdk diffieHellman = new ZWaveCryptoDiffieHellmanJdk();
+        ZWaveCryptoDiffieHellman diffieHellman = new ZWaveCryptoDiffieHellman();
         byte[] devicePublicKeyBytes32 = diffieHellman.extractPublicKeyBytes(deviceKeyPair);
         assertEquals(32, devicePublicKeyBytes32.length);
         String generated3 = asHex(

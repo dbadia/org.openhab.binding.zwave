@@ -1147,7 +1147,6 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     @SuppressWarnings("unchecked")
     @ZWaveResponseHandler(id = CommandClassSecurity2V1.KEX_SET, name = "KEX_SET")
     public void handleKexSet(ZWaveCommandClassPayload payload, int endpoint) {
-        // TODO: LOW change all to positive test
         if (performingSecureInclusion.get() == false) {
             logger.error("NODE {}: received KEX_SET but not in secure inclusion mode", getNode().getNodeId());
             return;

@@ -29,8 +29,7 @@ import com.google.common.annotations.VisibleForTesting;
  * <p/>
  * Given that, as of this writing, OpenHAB supports JRE 8, some cryptographic operations are not available by default.
  * Therefore, the advanced crypto operations require different cryptographic libraries to provides the necessary
- * functionality. That abstraction is also hidden from this class as it only interfaces with a
- * {@link ZWaveCryptoProvider}
+ * functionality.
  *
  *
  * @author Dave Badia
@@ -70,7 +69,7 @@ public class ZWaveCryptoOperations {
 
     private final ZWaveCryptoAesCtrDrbg ctrDrbgProvider;
 
-    private final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider;
+    private final ZWaveCryptoDiffieHellman diffieHellmanProvider;
 
     /**
      * CC:009F.01.00.11.015 The PRNG MUST be used for:
@@ -95,8 +94,8 @@ public class ZWaveCryptoOperations {
     }
 
     protected ZWaveCryptoOperations(ZWaveSecurityNetworkKeys networkSecurityKeys,
-            ZWaveCryptoAesAeadCcm aeadCcmProvider, ZWaveCryptoAesCtrDrbg ctrDrbgProvider,
-            ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider, SecureRandom prng) {
+                                    ZWaveCryptoAesAeadCcm aeadCcmProvider, ZWaveCryptoAesCtrDrbg ctrDrbgProvider,
+                                    ZWaveCryptoDiffieHellman diffieHellmanProvider, SecureRandom prng) {
         super();
         this.networkSecurityKeys = networkSecurityKeys;
         this.aeadCcmProvider = aeadCcmProvider;
@@ -277,20 +276,6 @@ public class ZWaveCryptoOperations {
             return mac.doFinal();
         } catch (GeneralSecurityException e) {
             throw new ZWaveCryptoException("Error during AES-CMAC encryption", e);
-        }
-    }
-
-    /**
-     * Helper method to only log stack traces when debugging is active
-     *
-     * @param logger the logger
-     * @param exception the exception
-     */
-    public static Exception exceptionToLog(Logger logger, Exception e) {
-        if (logger.isDebugEnabled()) {
-            return e;
-        } else {
-            return null;
         }
     }
 }

@@ -1,7 +1,8 @@
 package org.openhab.binding.zwave.internal.protocol.security.enums;
 
 /**
- * TODO: DOC why do we need this?
+ * Marker interface that lets the S2 command class generically encode and decode the bitmask fields
+ * used throughout the S2 KEX (key exchange) protocol
  * 
  * @author Dave Badia
  *

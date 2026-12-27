@@ -12,37 +12,11 @@
  */
 package org.openhab.binding.zwave.handler;
 
-import static org.openhab.binding.zwave.ZWaveBindingConstants.*;
-import static org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.exceptionToLog;
-
-import java.math.BigDecimal;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Calendar;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Objects;
-import java.util.Set;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
-
 import org.eclipse.jdt.annotation.NonNull;
 import org.openhab.binding.zwave.ZWaveBindingConstants;
 import org.openhab.binding.zwave.actions.ZWaveControllerActions;
-import org.openhab.binding.zwave.internal.protocol.SerialMessage;
-import org.openhab.binding.zwave.internal.protocol.ZWaveController;
+import org.openhab.binding.zwave.internal.protocol.*;
 import org.openhab.binding.zwave.internal.protocol.ZWaveDeviceClass.Specific;
-import org.openhab.binding.zwave.internal.protocol.ZWaveEventListener;
-import org.openhab.binding.zwave.internal.protocol.ZWaveIoHandler;
-import org.openhab.binding.zwave.internal.protocol.ZWaveNode;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity0CommandClass;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveNetworkEvent;
@@ -55,11 +29,7 @@ import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.config.core.validation.ConfigValidationException;
-import org.openhab.core.thing.Bridge;
-import org.openhab.core.thing.ChannelUID;
-import org.openhab.core.thing.ThingStatus;
-import org.openhab.core.thing.ThingStatusDetail;
-import org.openhab.core.thing.UID;
+import org.openhab.core.thing.*;
 import org.openhab.core.thing.binding.BaseBridgeHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
@@ -67,6 +37,18 @@ import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.Map.Entry;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+import static org.openhab.binding.zwave.ZWaveBindingConstants.*;
 
 /**
  * The {@link ZWaveControllerHandler} is responsible for handling commands, which are
@@ -700,7 +682,7 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
                 ZWaveCryptoOperationsFactory.initFromConfig(networkSecurityKeys);
                 cryptoOperations = ZWaveCryptoOperationsFactory.getCryptoProvider();
             } catch (RuntimeException e) {
-                logger.error("Error key load and crypto init", exceptionToLog(logger, e));
+                logger.error("Error key load and crypto init", e);
             }
             if (cryptoOperations == null) {
                 return;
@@ -718,8 +700,7 @@ public abstract class ZWaveControllerHandler extends BaseBridgeHandler implement
                     networkSecurityKeys.addKey(networkKeyType, networkKey);
                     logger.debug("Generated new key for {}", networkKeyType);
                 } catch (RuntimeException e) {
-                    logger.error("Error during key generation or storage for {}.  Key will be unusable", networkKeyType,
-                            exceptionToLog(logger, e));
+                    logger.error("Error during key generation or storage for {}.  Key will be unusable", networkKeyType, e);
                 }
             }
         }

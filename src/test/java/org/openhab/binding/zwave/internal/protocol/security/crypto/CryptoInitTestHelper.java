@@ -23,7 +23,7 @@ public class CryptoInitTestHelper {
                     new SecretKeySpec(hexToBytes("22222222222222222222222222222222"), "AES"));
             tempKeys.addKey(ZWaveKeyType.S2_ACCESS_CONTROL,
                     new SecretKeySpec(hexToBytes("33333333333333333333333333333333"), "AES"));
-            final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
+            final ZWaveCryptoDiffieHellman diffieHellmanProvider = new ZWaveCryptoDiffieHellman();
             SecureRandom prng = new SecureRandom(); // for testing, just use this since it's fast
             cryptoOperations = new ZWaveCryptoOperations(tempKeys, new ZWaveCryptoAesAeadCcm(),
                     new ZWaveCryptoAesCtrDrbg(), diffieHellmanProvider, prng);

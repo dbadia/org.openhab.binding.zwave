@@ -12,7 +12,6 @@
  */
 package org.openhab.binding.zwave.internal.protocol.initialization;
 
-import static org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations.exceptionToLog;
 import static org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2FailType.*;
 
 import java.io.IOException;
@@ -1062,8 +1061,7 @@ public class ZWaveNodeInitStageAdvancer {
         } catch (IOException | ZWaveCryptoException e) {
             controller.notifyEventListeners(
                     new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeFailed, node.getNodeId()));
-            logger.error("NODE {}: SECURITY_2_INC State=FAILED Reason={}", node.getNodeId(), e.getMessage(),
-                    exceptionToLog(logger, e));
+            logger.error("NODE {}: SECURITY_2_INC State=FAILED", node.getNodeId(), e);
             node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
         }
     }
@@ -1762,11 +1760,6 @@ public class ZWaveNodeInitStageAdvancer {
         }
     }
 
-    /**
-     * Sets the time stamp the node was last queried.
-     *
-     * @param queryStageTimeStamp the queryStageTimeStamp to set
-     */
     public Date getQueryStageTimeStamp() {
         return queryStageTimeStamp;
     }
