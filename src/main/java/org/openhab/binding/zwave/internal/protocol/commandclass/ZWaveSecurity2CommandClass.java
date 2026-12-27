@@ -23,6 +23,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -1533,10 +1534,17 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      * @return
      */
     public List<ZWaveKeyType> buildKeysToSendList(List<ZWaveKeyType> requestedKeysList) {
-        // TODO: for now we only grant one key b/c I don't see a key ID in the encapsulation packet to know which key to
-        // use. Grant the most secure key requested (security level 1 is the most secure)
-        this.grantedKeysList = new ArrayList<>(Collections.singletonList(requestedKeysList.stream()
-                .sorted(Comparator.comparingInt(ZWaveKeyType::getSecurityLevel)).findFirst().get()));
+        // Grant the single most secure S2 key requested that the controller holds (security level 1 is most secure).
+        // S0-via-S2 is excluded because S0 key verification requires S0 encapsulation (COMMAND_CLASS_SECURITY).
+        Optional<ZWaveKeyType> selectedKey = requestedKeysList.stream()
+                .filter(k -> k != ZWaveKeyType.S0 && k != ZWaveKeyType.S2_TEMP)
+                .filter(k -> securityNetworkKeys == null || securityNetworkKeys.hasKey(k))
+                .min(Comparator.comparingInt(ZWaveKeyType::getSecurityLevel));
+        if (selectedKey.isPresent()) {
+            this.grantedKeysList = new ArrayList<>(Collections.singletonList(selectedKey.get()));
+        } else {
+            this.grantedKeysList = new ArrayList<>();
+        }
         logger.debug("NODE {}: will send {} out of requested {}", getNode().getNodeId(), grantedKeysList,
                 requestedKeysList);
         this.keysThatNeedToBeSent = new ArrayList<>(this.grantedKeysList);

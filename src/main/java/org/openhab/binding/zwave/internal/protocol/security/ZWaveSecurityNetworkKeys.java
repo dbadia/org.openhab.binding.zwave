@@ -41,6 +41,10 @@ public class ZWaveSecurityNetworkKeys {
         return new ArrayList<>(keysToGenerate);
     }
 
+    public boolean hasKey(ZWaveKeyType keyType) {
+        return keyTable.containsKey(keyType);
+    }
+
     public SecretKey getKey(ZWaveKeyType keyType) {
         SecretKey secretKey = keyTable.get(keyType);
         if (secretKey == null) {

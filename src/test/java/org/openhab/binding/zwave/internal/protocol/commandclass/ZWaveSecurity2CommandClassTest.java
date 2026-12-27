@@ -38,6 +38,7 @@ import org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClas
 import org.openhab.binding.zwave.internal.protocol.initialization.InitializationTestHelper;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTestHelper;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
@@ -179,10 +180,43 @@ public class ZWaveSecurity2CommandClassTest {
     @Test
     public void testBuildKeysToSendListGrantsMostSecureKey() throws Exception {
         ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        s2.setNetworkKeys(CryptoInitTestHelper.keys);
+        assertEquals(List.of(ZWaveKeyType.S2_ACCESS_CONTROL), s2.buildKeysToSendList(List.of(ZWaveKeyType.S0,
+                ZWaveKeyType.S2_UNAUTHENTICATED, ZWaveKeyType.S2_AUTHENTICATED, ZWaveKeyType.S2_ACCESS_CONTROL)));
         assertEquals(List.of(ZWaveKeyType.S2_AUTHENTICATED), s2.buildKeysToSendList(
                 List.of(ZWaveKeyType.S0, ZWaveKeyType.S2_UNAUTHENTICATED, ZWaveKeyType.S2_AUTHENTICATED)));
         assertEquals(List.of(ZWaveKeyType.S2_UNAUTHENTICATED),
                 s2.buildKeysToSendList(List.of(ZWaveKeyType.S0, ZWaveKeyType.S2_UNAUTHENTICATED)));
+    }
+
+    @Test
+    public void testBuildKeysToSendListExcludesS0AndMissingKeys() throws Exception {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        ZWaveSecurityNetworkKeys partialKeys = new ZWaveSecurityNetworkKeys();
+        partialKeys.addKey(ZWaveKeyType.S2_UNAUTHENTICATED,
+                CryptoInitTestHelper.keys.getKey(ZWaveKeyType.S2_UNAUTHENTICATED));
+        s2.setNetworkKeys(partialKeys);
+
+        assertTrue(partialKeys.hasKey(ZWaveKeyType.S2_UNAUTHENTICATED));
+        assertFalse(partialKeys.hasKey(ZWaveKeyType.S2_AUTHENTICATED));
+
+        // S0-only or empty input yields empty list (no exception)
+        assertEquals(List.of(), s2.buildKeysToSendList(List.of(ZWaveKeyType.S0)));
+        assertEquals(List.of(), s2.buildKeysToSendList(List.of()));
+
+        // Missing stronger key falls back to strongest key the controller holds
+        assertEquals(List.of(ZWaveKeyType.S2_UNAUTHENTICATED),
+                s2.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED, ZWaveKeyType.S2_UNAUTHENTICATED)));
+
+        // None of the requested keys are held by the controller
+        assertEquals(List.of(),
+                s2.buildKeysToSendList(List.of(ZWaveKeyType.S2_ACCESS_CONTROL, ZWaveKeyType.S2_AUTHENTICATED)));
+
+        // Both authenticated classes require CSA when the node requests CSA
+        assertTrue(ZWaveKeyType.S2_ACCESS_CONTROL.isRequiredToSupportCsaWhenRequestedByNode());
+        assertTrue(ZWaveKeyType.S2_AUTHENTICATED.isRequiredToSupportCsaWhenRequestedByNode());
+        assertFalse(ZWaveKeyType.S2_UNAUTHENTICATED.isRequiredToSupportCsaWhenRequestedByNode());
+        assertFalse(ZWaveKeyType.S0.isRequiredToSupportCsaWhenRequestedByNode());
     }
 
     private static final byte[] PRK = HEX.parseHex("6713a485315e7960f918714a4ec0541c");

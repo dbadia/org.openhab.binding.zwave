@@ -17,7 +17,7 @@ public enum ZWaveKeyType implements ZWaveS2BitmaskEnumType {
     S2_TEMP(-1, "S2 Temporary Pairing", 100, "invalid", false, false),
     S2_ACCESS_CONTROL(2, "S2 Access Control Class", 1, ZWaveBindingConstants.CONFIGURATION_NETWORKKEY_S2_ACCESS, true,
             true),
-    S2_AUTHENTICATED(1, "S2 Authenticated Class S2", 2, ZWaveBindingConstants.CONFIGURATION_NETWORKKEY_S2_AUTH, false,
+    S2_AUTHENTICATED(1, "S2 Authenticated Class S2", 2, ZWaveBindingConstants.CONFIGURATION_NETWORKKEY_S2_AUTH, true,
             true),
     S2_UNAUTHENTICATED(0, "S2 Unauthenticated Class", 3, ZWaveBindingConstants.CONFIGURATION_NETWORKKEY_S2_UNAUTH,
             false, false),

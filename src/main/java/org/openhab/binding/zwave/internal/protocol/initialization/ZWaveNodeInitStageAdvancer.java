@@ -630,6 +630,7 @@ public class ZWaveNodeInitStageAdvancer {
          * Node A = controller, Node B = joining S2 compliant node
          */
         try {
+            security2CommandClass.setNetworkKeys(controller.getSecurityKeys());
             // Check if this node was just included (within the last 10 seconds or so)
             if (node.getInclusionTimer() < INCLUSION_TIMER_20_SEC_NANOS) {
                 logger.debug("NODE {}: Performing secure S2 inclusion.", node.getNodeId());
@@ -713,13 +714,14 @@ public class ZWaveNodeInitStageAdvancer {
                     // e.g. Security 0 and Unauthenticated.
                     // see CC:009F.01.00.13.016
                     requestedKeysList.removeIf(k -> k.isRequiredToSupportCsaWhenRequestedByNode());
-                    if (requestedKeysList.isEmpty()) {
+                    if (requestedKeysList.isEmpty()
+                            || (requestedKeysList.size() == 1 && ZWaveKeyType.S0 == requestedKeysList.get(0))) {
                         logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=ALL_KEY_REQUIRE_CSA",
                                 node.getNodeId());
                         haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
                         return;
                     } else {
-                        // only grant a subset of keys that does not require CSA, e.g. Security 0 and Unauthenticated.
+                        // only grant a subset of keys that does not require CSA, e.g. Unauthenticated.
                         // --> continue below
                     }
                 }
@@ -753,8 +755,14 @@ public class ZWaveNodeInitStageAdvancer {
 
                 // CC:009F.01.00.13.008 The KEX Set Command contains parameters selected by Node A. The list of class
                 // keys MAY be reduced to a subset of the list that was requested in the previous KEX Report from Node
-                // B. We send all requested keys
+                // B. We grant the single most secure eligible S2 key
                 List<ZWaveKeyType> grantedKeysList = security2CommandClass.buildKeysToSendList(requestedKeysList);
+                if (grantedKeysList.isEmpty()) {
+                    logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_ELIGIBLE_KEY requested={}",
+                            node.getNodeId(), requestedKeysList);
+                    haltS2Pairing(security2CommandClass, KEX_FAIL_KEX_KEY);
+                    return;
+                }
 
                 // Step 5. A->B : KEX Set The KEX Set Command contains parameters selected by Node A. The list of class
                 // keys MAY be reduced to a subset of the list that was requested in the previous KEX Report from Node B
@@ -855,7 +863,7 @@ public class ZWaveNodeInitStageAdvancer {
                     haltS2Pairing(security2CommandClass, KEX_FAIL_DSK);
                     return;
                 }
-                if (kexReportData.isClientSideAuthentication()) {
+                if (allowCsa) {
                     // 9. A->B a. Mandatory: If Client-Side authentication is used, the DSK bytes 1..4 MUST be
                     // obfuscated by zeros.
                     // see CC:009F.01.00.11.060
