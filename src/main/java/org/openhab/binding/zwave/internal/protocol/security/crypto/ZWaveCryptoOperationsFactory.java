@@ -50,7 +50,7 @@ public class ZWaveCryptoOperationsFactory {
         }
         InitStopWatch stopWatch = new InitStopWatch();
         try {
-            final ZWaveCryptoAesAeadCcmBouncyCastle aeadCcmProvider = new ZWaveCryptoAesAeadCcmBouncyCastle();
+            final ZWaveCryptoAesAeadCcm aeadCcmProvider = new ZWaveCryptoAesAeadCcm();
             final ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider = new ZWaveCryptoAesCtrDrbgImpl();
             final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
             stopWatch.reset();

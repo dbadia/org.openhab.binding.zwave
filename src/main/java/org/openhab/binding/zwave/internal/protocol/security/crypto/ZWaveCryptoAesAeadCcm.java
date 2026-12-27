@@ -1,14 +1,13 @@
 package org.openhab.binding.zwave.internal.protocol.security.crypto;
 
-import java.security.Provider;
 import java.util.Arrays;
 
 import org.bouncycastle.crypto.InvalidCipherTextException;
 import org.bouncycastle.crypto.engines.AESEngine;
 import org.bouncycastle.crypto.modes.CCMBlockCipher;
+import org.bouncycastle.crypto.modes.CCMModeCipher;
 import org.bouncycastle.crypto.params.AEADParameters;
 import org.bouncycastle.crypto.params.KeyParameter;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,8 +18,8 @@ import org.slf4j.LoggerFactory;
  * @author Dave Badia
  *
  */
-class ZWaveCryptoAesAeadCcmBouncyCastle {
-    private static final Logger logger = LoggerFactory.getLogger(ZWaveCryptoAesAeadCcmBouncyCastle.class);
+class ZWaveCryptoAesAeadCcm {
+    private static final Logger logger = LoggerFactory.getLogger(ZWaveCryptoAesAeadCcm.class);
 
     /**
      * 3.6.4.4.1 CCM profile CC:009F.01.00.11.006
@@ -47,17 +46,14 @@ class ZWaveCryptoAesAeadCcmBouncyCastle {
      */
     private static final byte[] DUMMY_NONCE = new byte[AES_CCM_NONCE_LENGTH];
 
-    private final Provider bcProvider;
-
-    protected ZWaveCryptoAesAeadCcmBouncyCastle() {
-        this.bcProvider = new BouncyCastleProvider();
+    protected ZWaveCryptoAesAeadCcm() {
     }
 
     public int computeAesCcmOutputSize(int plaintextLength, byte[] nonce, byte[] additionalAuthenticationData) {
         // CCMParameters is deprecated
         AEADParameters params = new AEADParameters(DUMMY_AES_KEY_PARAMETER, AES_CCM_TAG_LENGTH_BITS, DUMMY_NONCE,
                 additionalAuthenticationData);
-        CCMBlockCipher cipher = new CCMBlockCipher(new AESEngine());
+        CCMModeCipher cipher = CCMBlockCipher.newInstance(AESEngine.newInstance());
         cipher.init(true, params);
         return cipher.getOutputSize(plaintextLength);
     }
@@ -75,7 +71,7 @@ class ZWaveCryptoAesAeadCcmBouncyCastle {
         // CCMParameters is deprecated
         AEADParameters params = new AEADParameters(new KeyParameter(keyBytes), AES_CCM_TAG_LENGTH_BITS, nonce,
                 additionalAuthenticationData);
-        CCMBlockCipher cipher = new CCMBlockCipher(new AESEngine());
+        CCMModeCipher cipher = CCMBlockCipher.newInstance(AESEngine.newInstance());
         cipher.init(encrypt, params);
         byte[] outputBytes = new byte[cipher.getOutputSize(inputBytes.length)];
         int outputLen = cipher.processBytes(inputBytes, 0, inputBytes.length, outputBytes, 0);
