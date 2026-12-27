@@ -69,7 +69,7 @@ public class ZWaveCryptoHardwareRngCoordinatorTest {
 
     @Test
     public void hardwareEntropyIsMixedIntoPrngSeed() throws Exception {
-        ZWaveCryptoAesCtrDrbgImpl impl = new ZWaveCryptoAesCtrDrbgImpl();
+        ZWaveCryptoAesCtrDrbg impl = new ZWaveCryptoAesCtrDrbg();
         byte[] withoutHardware = new byte[16];
         impl.buildAesCounterModeDeterministicRandomNumberGenerator(fixedSource(), null, false)
                 .nextBytes(withoutHardware);

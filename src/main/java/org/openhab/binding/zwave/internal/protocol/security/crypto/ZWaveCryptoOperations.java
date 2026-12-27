@@ -68,7 +68,7 @@ public class ZWaveCryptoOperations {
 
     private final ZWaveCryptoAesAeadCcm aeadCcmProvider;
 
-    private final ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider;
+    private final ZWaveCryptoAesCtrDrbg ctrDrbgProvider;
 
     private final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider;
 
@@ -95,7 +95,7 @@ public class ZWaveCryptoOperations {
     }
 
     protected ZWaveCryptoOperations(ZWaveSecurityNetworkKeys networkSecurityKeys,
-            ZWaveCryptoAesAeadCcm aeadCcmProvider, ZWaveCryptoAesCtrDrbgImpl ctrDrbgProvider,
+            ZWaveCryptoAesAeadCcm aeadCcmProvider, ZWaveCryptoAesCtrDrbg ctrDrbgProvider,
             ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider, SecureRandom prng) {
         super();
         this.networkSecurityKeys = networkSecurityKeys;

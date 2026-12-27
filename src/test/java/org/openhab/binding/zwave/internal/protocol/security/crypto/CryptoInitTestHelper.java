@@ -26,7 +26,7 @@ public class CryptoInitTestHelper {
             final ZWaveCryptoDiffieHellmanJdk diffieHellmanProvider = new ZWaveCryptoDiffieHellmanJdk();
             SecureRandom prng = new SecureRandom(); // for testing, just use this since it's fast
             cryptoOperations = new ZWaveCryptoOperations(tempKeys, new ZWaveCryptoAesAeadCcm(),
-                    new ZWaveCryptoAesCtrDrbgImpl(), diffieHellmanProvider, prng);
+                    new ZWaveCryptoAesCtrDrbg(), diffieHellmanProvider, prng);
             ZWaveCryptoOperationsFactory.setInstanceForTesting(cryptoOperations);
             keys = tempKeys;
         }
