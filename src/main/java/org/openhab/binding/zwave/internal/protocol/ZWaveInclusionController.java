@@ -25,6 +25,7 @@ import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClas
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurityCommandClass;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveInclusionEvent;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.AddNodeMessageClass;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.RemoveNodeMessageClass;
@@ -52,6 +53,7 @@ public class ZWaveInclusionController implements ZWaveEventListener {
     private Generic genericClass;
     private Specific specificClass;
     private List<CommandClass> deviceCommands;
+    private ZWaveS2DskFile.Entry smartStartEntry = null;
 
     private final int TIMER_MAIN = 90000;
     private final int TIMER_END = 15000;
@@ -83,6 +85,26 @@ public class ZWaveInclusionController implements ZWaveEventListener {
         logger.debug("ZWave controller start inclusion");
         startTimer(TIMER_MAIN);
         controller.enqueue(new AddNodeMessageClass().doRequestStart(highPower, networkWide));
+    }
+
+    /**
+     * Starts a SmartStart inclusion process targeting a specific device's NWI Home ID.
+     *
+     * @param nwiHomeId the 4-byte NWI Home ID received in the SmartStart Prime frame
+     * @param entry the matched provisioning entry from the DSK file
+     */
+    public void startSmartStartInclusion(byte[] nwiHomeId, ZWaveS2DskFile.Entry entry) {
+        if (inclusionState != ZWaveInclusionState.Unknown) {
+            logger.debug("ZWave controller unable to start SmartStart inclusion - state is {}", inclusionState);
+            return;
+        }
+        this.smartStartEntry = entry;
+        inclusionState = ZWaveInclusionState.IncludeSent;
+        controller.addEventListener(this);
+        logger.debug("ZWave controller start SmartStart inclusion for Home ID {}",
+                ZWaveS2DskFile.formatHomeId(nwiHomeId));
+        startTimer(TIMER_MAIN);
+        controller.enqueue(new AddNodeMessageClass().doRequestStartHomeId(nwiHomeId));
     }
 
     /**
@@ -264,6 +286,9 @@ public class ZWaveInclusionController implements ZWaveEventListener {
                 }
 
                 newNode.setInclusionTimer();
+                if (smartStartEntry != null) {
+                    newNode.setSmartStartEntry(smartStartEntry);
+                }
 
                 // Kick off the initialisation.
                 // Since the node is awake, we jump straight into the initialisation sequence

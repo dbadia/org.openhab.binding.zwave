@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.core.OpenHAB;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,10 +50,17 @@ public class ZWaveS2DskFile {
     public static final String FILE_NAME = "zwave-s2-dsk.txt";
     private static final int DSK_LENGTH_BYTES = 16;
     private static final int PIN_LENGTH_BYTES = 2;
+    private static final int NWI_HOME_ID_LENGTH_BYTES = 4;
+    private static final int NWI_HOME_ID_DSK_OFFSET = 8;
     private static final int DIGITS_PER_GROUP = 5;
     private static final String QR_LEAD_IN = "90";
+    private static final int QR_VERSION_OFFSET = 2;
+    private static final int QR_VERSION_LENGTH = 2;
+    private static final int QR_VERSION_SMART_START = 1;
     private static final int QR_CHECKSUM_OFFSET = 4;
     private static final int QR_CHECKSUMMED_DATA_OFFSET = 9;
+    private static final int QR_REQUESTED_KEYS_OFFSET = 9;
+    private static final int QR_REQUESTED_KEYS_LENGTH = 3;
     private static final int QR_DSK_OFFSET = 12;
     private static final int QR_DSK_DIGITS = DSK_LENGTH_BYTES / 2 * DIGITS_PER_GROUP;
     private static final Object FILE_LOCK = new Object();
@@ -76,7 +84,8 @@ public class ZWaveS2DskFile {
             "#    logged at INFO during inclusion so it can be checked against the label.",
             "#",
             "# 3. The text of the device's QR code: a long number starting with 90, as read by a QR code scanner",
-            "#    app. The DSK is taken from it:",
+            "#    app. The DSK and requested keys are taken from it (SmartStart devices are included automatically",
+            "#    when powered on if the controller supports SmartStart):",
             "#      900134170003456830452308791501671993547488559311424600100409701792022000789174791233712803",
             "#",
             "# Lines starting with # are ignored. The entry used is removed from this file once inclusion",
@@ -90,14 +99,69 @@ public class ZWaveS2DskFile {
     public static class Entry {
         private final String digits;
         private final byte[] dskBytes;
+        private final int qrVersion;
+        private final Integer requestedKeysBitmask;
 
-        private Entry(String digits, byte[] dskBytes) {
+        private Entry(String digits, byte[] dskBytes, int qrVersion, Integer requestedKeysBitmask) {
             this.digits = digits;
             this.dskBytes = dskBytes;
+            this.qrVersion = qrVersion;
+            this.requestedKeysBitmask = requestedKeysBitmask;
         }
 
         public boolean isPinOnly() {
             return dskBytes.length == PIN_LENGTH_BYTES;
+        }
+
+        public boolean isQrCode() {
+            return qrVersion >= 0;
+        }
+
+        public boolean isSmartStartQr() {
+            return qrVersion == QR_VERSION_SMART_START;
+        }
+
+        public int getQrVersion() {
+            return qrVersion;
+        }
+
+        public boolean hasRequestedKeys() {
+            return requestedKeysBitmask != null;
+        }
+
+        /**
+         * @return the S2/S0 key types requested in the QR code, or an empty list if this entry is not a QR code
+         */
+        public List<ZWaveKeyType> getRequestedKeys() {
+            if (requestedKeysBitmask == null) {
+                return Collections.emptyList();
+            }
+            List<ZWaveKeyType> keys = new ArrayList<>();
+            for (ZWaveKeyType keyType : ZWaveKeyType.values()) {
+                int bit = keyType.getBitPosition();
+                if (bit >= 0 && (requestedKeysBitmask & (1 << bit)) != 0) {
+                    keys.add(keyType);
+                }
+            }
+            return keys;
+        }
+
+        /**
+         * Computes the 4-byte SmartStart NWI Home ID from DSK bytes 9..12 (0-indexed 8..11) with the top 2 bits set
+         * and the lowest bit cleared (SDS13937 / INS12350).
+         *
+         * @return the 4-byte NWI Home ID, or null if this is a PIN-only entry
+         */
+        public byte[] getNwiHomeId() {
+            if (isPinOnly()) {
+                return null;
+            }
+            byte[] homeId = new byte[NWI_HOME_ID_LENGTH_BYTES];
+            homeId[0] = (byte) ((dskBytes[NWI_HOME_ID_DSK_OFFSET] & 0xFF) | 0xC0);
+            homeId[1] = dskBytes[NWI_HOME_ID_DSK_OFFSET + 1];
+            homeId[2] = dskBytes[NWI_HOME_ID_DSK_OFFSET + 2];
+            homeId[3] = (byte) ((dskBytes[NWI_HOME_ID_DSK_OFFSET + 3] & 0xFF) & 0xFE);
+            return homeId;
         }
 
         /**
@@ -190,14 +254,23 @@ public class ZWaveS2DskFile {
             return null;
         }
         String dskDigits = digits;
+        int qrVersion = -1;
+        Integer requestedKeysBitmask = null;
         if (digits.startsWith(QR_LEAD_IN) && digits.length() >= QR_DSK_OFFSET + QR_DSK_DIGITS) {
             if (!isQrChecksumValid(digits)) {
                 return null;
             }
+            qrVersion = Integer.parseInt(digits.substring(QR_VERSION_OFFSET, QR_VERSION_OFFSET + QR_VERSION_LENGTH));
+            int keysMask = Integer.parseInt(
+                    digits.substring(QR_REQUESTED_KEYS_OFFSET, QR_REQUESTED_KEYS_OFFSET + QR_REQUESTED_KEYS_LENGTH));
+            if (keysMask > 0xFF) {
+                return null;
+            }
+            requestedKeysBitmask = keysMask;
             dskDigits = digits.substring(QR_DSK_OFFSET, QR_DSK_OFFSET + QR_DSK_DIGITS);
         }
         byte[] bytes = parseGroups(dskDigits);
-        return bytes == null ? null : new Entry(digits, bytes);
+        return bytes == null ? null : new Entry(digits, bytes, qrVersion, requestedKeysBitmask);
     }
 
     /**
@@ -255,6 +328,39 @@ public class ZWaveS2DskFile {
         }
         List<Entry> pinEntries = entries.stream().filter(Entry::isPinOnly).collect(Collectors.toList());
         return pinEntries.size() == 1 ? pinEntries.get(0) : null;
+    }
+
+    /**
+     * Finds a full-DSK entry whose derived SmartStart NWI Home ID matches the given 4-byte Home ID.
+     *
+     * @param entries the entries from {@link #readEntries(int)}
+     * @param nwiHomeId the 4-byte NWI Home ID received in a SmartStart Prime frame
+     * @return the matching entry, or null if none matches
+     */
+    public static Entry findMatchByHomeId(List<Entry> entries, byte[] nwiHomeId) {
+        if (nwiHomeId == null || nwiHomeId.length != NWI_HOME_ID_LENGTH_BYTES) {
+            return null;
+        }
+        for (Entry entry : entries) {
+            if (entry.isPinOnly() == false && Arrays.equals(entry.getNwiHomeId(), nwiHomeId)) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Formats a 4-byte NWI Home ID as uppercase hex for logging.
+     */
+    public static String formatHomeId(byte[] nwiHomeId) {
+        if (nwiHomeId == null) {
+            return "null";
+        }
+        StringBuilder sb = new StringBuilder(nwiHomeId.length * 2);
+        for (byte b : nwiHomeId) {
+            sb.append(String.format("%02X", b & 0xFF));
+        }
+        return sb.toString();
     }
 
     /**

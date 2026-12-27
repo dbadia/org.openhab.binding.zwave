@@ -629,6 +629,8 @@ public class ZWaveNodeInitStageAdvancer {
          *
          * Node A = controller, Node B = joining S2 compliant node
          */
+        final ZWaveS2DskFile.Entry smartStartEntry = node.getSmartStartEntry();
+        boolean s2Completed = false;
         try {
             security2CommandClass.setNetworkKeys(controller.getSecurityKeys());
             // Check if this node was just included (within the last 10 seconds or so)
@@ -726,23 +728,40 @@ public class ZWaveNodeInitStageAdvancer {
                     }
                 }
 
+                if (smartStartEntry != null && smartStartEntry.hasRequestedKeys()) {
+                    List<ZWaveKeyType> qrKeys = smartStartEntry.getRequestedKeys();
+                    requestedKeysList.retainAll(qrKeys);
+                    logger.debug("NODE {}: SECURITY_2_INC SmartStart filtered requested keys by QR code: {}",
+                            node.getNodeId(), requestedKeysList);
+                    if (requestedKeysList.isEmpty()) {
+                        logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_QR_KEY_MATCH qrKeys={}",
+                                node.getNodeId(), qrKeys);
+                        haltS2Pairing(security2CommandClass, KEX_FAIL_KEX_KEY);
+                        return;
+                    }
+                }
+
                 // Authenticated keys can only be granted if the operator supplied the node's DSK or PIN, see
                 // ZWaveS2DskFile
                 List<ZWaveS2DskFile.Entry> dskEntries = new ArrayList<>();
                 if (requestedKeysList.stream().anyMatch(ZWaveKeyType::isAuthenticated)) {
-                    dskEntries = getS2DskFile().readEntries(node.getNodeId());
-                    if (dskEntries.isEmpty()) {
-                        requestedKeysList.removeIf(ZWaveKeyType::isAuthenticated);
-                        logger.info(
-                                "NODE {}: SECURITY_2_INC no DSK entries in {}, authenticated keys will not be granted",
-                                node.getNodeId(), getS2DskFile().getPath());
-                        if (requestedKeysList.isEmpty()
-                                || (requestedKeysList.size() == 1 && ZWaveKeyType.S0 == requestedKeysList.get(0))) {
-                            logger.error(
-                                    "NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_DSK node requires an authenticated key, add its DSK to {}",
+                    if (smartStartEntry != null) {
+                        dskEntries.add(smartStartEntry);
+                    } else {
+                        dskEntries = getS2DskFile().readEntries(node.getNodeId());
+                        if (dskEntries.isEmpty()) {
+                            requestedKeysList.removeIf(ZWaveKeyType::isAuthenticated);
+                            logger.info(
+                                    "NODE {}: SECURITY_2_INC no DSK entries in {}, authenticated keys will not be granted",
                                     node.getNodeId(), getS2DskFile().getPath());
-                            haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
-                            return;
+                            if (requestedKeysList.isEmpty() || (requestedKeysList.size() == 1
+                                    && ZWaveKeyType.S0 == requestedKeysList.get(0))) {
+                                logger.error(
+                                        "NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_DSK node requires an authenticated key, add its DSK to {}",
+                                        node.getNodeId(), getS2DskFile().getPath());
+                                haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
+                                return;
+                            }
                         }
                     }
                 }
@@ -1041,12 +1060,14 @@ public class ZWaveNodeInitStageAdvancer {
                     return;
                 }
                 security2CommandClass.completeSecureInclusion();
+                s2Completed = true;
 
                 controller.notifyEventListeners(
                         new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeComplete, node.getNodeId()));
                 logger.info("NODE {}: SECURITY_2_INC State=COMPLETE", node.getNodeId());
-                if (usedDskEntry != null) {
-                    getS2DskFile().remove(usedDskEntry, node.getNodeId());
+                ZWaveS2DskFile.Entry entryToRemove = usedDskEntry != null ? usedDskEntry : smartStartEntry;
+                if (entryToRemove != null) {
+                    getS2DskFile().remove(entryToRemove, node.getNodeId());
                 }
                 if (initRunning == false) {
                     return;
@@ -1065,6 +1086,15 @@ public class ZWaveNodeInitStageAdvancer {
             logger.error("NODE {}: SECURITY_2_INC State=FAILED Reason={}", node.getNodeId(), e.getMessage(),
                     exceptionToLog(logger, e));
             node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
+        } finally {
+            if (smartStartEntry != null) {
+                node.setSmartStartEntry(null);
+                if (s2Completed == false) {
+                    logger.warn(
+                            "NODE {}: SmartStart S2 bootstrapping failed; node is half-included (unsecured). Exclude or factory-reset the device to retry SmartStart inclusion (entry kept in {})",
+                            node.getNodeId(), getS2DskFile().getPath());
+                }
+            }
         }
     }
 

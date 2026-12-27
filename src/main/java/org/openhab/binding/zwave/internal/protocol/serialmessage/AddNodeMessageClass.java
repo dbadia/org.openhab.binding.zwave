@@ -44,6 +44,8 @@ public class AddNodeMessageClass extends ZWaveCommandProcessor {
     private final int ADD_NODE_EXISTING = 4;
     private final int ADD_NODE_STOP = 5;
     private final int ADD_NODE_STOP_FAILED = 6;
+    private final int ADD_NODE_HOME_ID = 0x08;
+    private final int ADD_NODE_SMART_START = 0x09;
 
     private final int ADD_NODE_STATUS_LEARN_READY = 1;
     private final int ADD_NODE_STATUS_NODE_FOUND = 2;
@@ -73,6 +75,31 @@ public class AddNodeMessageClass extends ZWaveCommandProcessor {
         }
 
         return new ZWaveTransactionMessageBuilder(SerialMessageClass.AddNodeToNetwork).withPayload(command)
+                .withRequiresData(false).build();
+    }
+
+    public ZWaveSerialPayload doRequestSmartStart() {
+        logger.debug("Setting controller into SMARTSTART listen mode.");
+
+        byte command = (byte) (ADD_NODE_SMART_START | OPTION_HIGH_POWER | OPTION_NETWORK_WIDE);
+        ZWaveSerialPayload payload = new ZWaveTransactionMessageBuilder(SerialMessageClass.AddNodeToNetwork)
+                .withPayload(command).withRequiresData(false).build();
+        payload.setCallbackId(0);
+        return payload;
+    }
+
+    public ZWaveSerialPayload doRequestStartHomeId(byte[] nwiHomeId) {
+        if (nwiHomeId == null || nwiHomeId.length != 4) {
+            throw new IllegalArgumentException("SmartStart NWI Home ID must be 4 bytes");
+        }
+        logger.debug("Setting controller into SMARTSTART HOME_ID inclusion mode.");
+
+        byte command = (byte) (ADD_NODE_HOME_ID | OPTION_HIGH_POWER | OPTION_NETWORK_WIDE);
+        byte[] messagePayload = new byte[5];
+        messagePayload[0] = command;
+        System.arraycopy(nwiHomeId, 0, messagePayload, 1, 4);
+
+        return new ZWaveTransactionMessageBuilder(SerialMessageClass.AddNodeToNetwork).withPayload(messagePayload)
                 .withRequiresData(false).build();
     }
 

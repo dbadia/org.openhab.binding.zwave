@@ -23,6 +23,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 
 public class ZWaveS2DskFileTest {
     private static final HexFormat HEX = HexFormat.of();
@@ -182,5 +183,53 @@ public class ZWaveS2DskFileTest {
         key[0] = (byte) 0x84;
         key[1] = (byte) 0xEC;
         assertEquals(DSK, ZWaveS2DskFile.formatDsk(key, false));
+    }
+
+    @Test
+    public void testParseQrRequestedKeysAndVersion() {
+        ZWaveS2DskFile.Entry qrEntry = ZWaveS2DskFile.parseEntry(QR);
+        assertNotNull(qrEntry);
+        assertTrue(qrEntry.isQrCode());
+        assertTrue(qrEntry.isSmartStartQr());
+        assertEquals(1, qrEntry.getQrVersion());
+        assertTrue(qrEntry.hasRequestedKeys());
+        List<ZWaveKeyType> keys = qrEntry.getRequestedKeys();
+        assertEquals(2, keys.size());
+        assertTrue(keys.contains(ZWaveKeyType.S2_UNAUTHENTICATED));
+        assertTrue(keys.contains(ZWaveKeyType.S2_AUTHENTICATED));
+
+        ZWaveS2DskFile.Entry dskEntry = ZWaveS2DskFile.parseEntry(DSK);
+        assertNotNull(dskEntry);
+        assertFalse(dskEntry.isQrCode());
+        assertFalse(dskEntry.isSmartStartQr());
+        assertFalse(dskEntry.hasRequestedKeys());
+        assertTrue(dskEntry.getRequestedKeys().isEmpty());
+    }
+
+    @Test
+    public void testNwiHomeIdDerivationAndMatching() {
+        // DSK_BYTES = 84ec5c7551cab50a 83d21d07 dd3ab6fd -> bytes 9..12 (0-indexed 8..11) = 83 d2 1d 07
+        // Top 2 bits set on byte 0: 0x83 | 0xC0 = 0xC3; lowest bit cleared on byte 3: 0x07 & 0xFE = 0x06
+        ZWaveS2DskFile.Entry dskEntry = ZWaveS2DskFile.parseEntry(DSK);
+        byte[] expectedHomeId = HEX.parseHex("c3d21d06");
+        assertArrayEquals(expectedHomeId, dskEntry.getNwiHomeId());
+        assertEquals("C3D21D06", ZWaveS2DskFile.formatHomeId(expectedHomeId));
+
+        // QR_DSK = 45683-04523-08791-50167-19935-47488-55931-14246
+        // Group 5 = 19935 (0x4DDF), Group 6 = 47488 (0xB980) -> bytes 8..11 = 4d df b9 80
+        // Top 2 bits set: 0x4D | 0xC0 = 0xCD; lowest bit cleared: 0x80 & 0xFE = 0x80 -> cd df b9 80
+        ZWaveS2DskFile.Entry qrEntry = ZWaveS2DskFile.parseEntry(QR);
+        byte[] expectedQrHomeId = HEX.parseHex("cddfb980");
+        assertArrayEquals(expectedQrHomeId, qrEntry.getNwiHomeId());
+
+        ZWaveS2DskFile.Entry pinEntry = ZWaveS2DskFile.parseEntry("45683");
+        assertNull(pinEntry.getNwiHomeId());
+
+        List<ZWaveS2DskFile.Entry> entries = List.of(pinEntry, dskEntry, qrEntry);
+        assertSame(dskEntry, ZWaveS2DskFile.findMatchByHomeId(entries, expectedHomeId));
+        assertSame(qrEntry, ZWaveS2DskFile.findMatchByHomeId(entries, expectedQrHomeId));
+        assertNull(ZWaveS2DskFile.findMatchByHomeId(entries, HEX.parseHex("c0000000")));
+        assertNull(ZWaveS2DskFile.findMatchByHomeId(entries, new byte[] { 1, 2, 3 }));
+        assertNull(ZWaveS2DskFile.findMatchByHomeId(entries, null));
     }
 }

@@ -56,7 +56,13 @@ public class ApplicationUpdateMessageClass extends ZWaveCommandProcessor {
             SerialMessage incomingMessage) throws ZWaveSerialMessageException {
         int nodeId;
         boolean result = true;
-        UpdateState updateState = UpdateState.getUpdateState(incomingMessage.getMessagePayloadByte(0));
+        int updateStateCode = incomingMessage.getMessagePayloadByte(0);
+        UpdateState updateState = UpdateState.getUpdateState(updateStateCode);
+        if (updateState == null) {
+            logger.warn("TODO: Implement Application Update Request Handling of unknown state (0x{}).",
+                    Integer.toHexString(updateStateCode));
+            return result;
+        }
 
         switch (updateState) {
             case NODE_INFO_RECEIVED:
@@ -178,6 +184,18 @@ public class ApplicationUpdateMessageClass extends ZWaveCommandProcessor {
 
                 result = false;
                 break;
+            case SMARTSTART_HOME_ID_RECEIVED:
+                int dataLen = incomingMessage.getMessagePayloadByte(2);
+                if (dataLen < 4 || incomingMessage.getMessagePayload().length < 7) {
+                    logger.warn("SmartStart Home ID application update too short (len={})", dataLen);
+                    break;
+                }
+                byte[] nwiHomeId = new byte[4];
+                for (int i = 0; i < 4; i++) {
+                    nwiHomeId[i] = (byte) incomingMessage.getMessagePayloadByte(3 + i);
+                }
+                zController.handleSmartStartHomeIdReceived(nwiHomeId);
+                break;
             default:
                 logger.warn("TODO: Implement Application Update Request Handling of {} ({}).", updateState.getLabel(),
                         updateState.getKey());
@@ -193,6 +211,7 @@ public class ApplicationUpdateMessageClass extends ZWaveCommandProcessor {
      * @author Jan-Willem Spuij
      */
     public enum UpdateState {
+        SMARTSTART_HOME_ID_RECEIVED(0x86, "SmartStart Home ID received"),
         NODE_INFO_RECEIVED(0x84, "Node info received"),
         NODE_INFO_REQ_DONE(0x82, "Node info request done"),
         NODE_INFO_REQ_FAILED(0x81, "Node info request failed"),
@@ -262,8 +281,13 @@ public class ApplicationUpdateMessageClass extends ZWaveCommandProcessor {
         // If the incoming node is 0, we will also correlate as this is an error to our last request
         try {
             UpdateState updateState = UpdateState.getUpdateState(incomingMessage.getMessagePayloadByte(0));
+            if (updateState == null) {
+                return false;
+            }
 
             switch (updateState) {
+                case SMARTSTART_HOME_ID_RECEIVED:
+                    return false;
                 case DELETE_DONE:
                 case NEW_ID_ASSIGNED:
                 case NODE_INFO_REQ_DONE:

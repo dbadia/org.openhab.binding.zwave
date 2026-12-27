@@ -262,9 +262,19 @@ public class SerialMessage {
         resultByteBuffer.write((byte) messageType.ordinal());
         resultByteBuffer.write((byte) messageClassKey);
 
+        boolean callbackInsertedInPayload = false;
         try {
             if (messagePayload != null) {
-                resultByteBuffer.write(messagePayload);
+                // INS12350: AddNodeToNetwork with ADD_NODE_HOME_ID places funcID (callbackId) between mode and Home ID
+                if (messageClass == SerialMessageClass.AddNodeToNetwork && messageType == SerialMessageType.Request
+                        && messagePayload.length > 1) {
+                    resultByteBuffer.write(messagePayload[0]);
+                    resultByteBuffer.write(callbackId);
+                    resultByteBuffer.write(messagePayload, 1, messagePayload.length - 1);
+                    callbackInsertedInPayload = true;
+                } else {
+                    resultByteBuffer.write(messagePayload);
+                }
             }
         } catch (IOException e) {
             logger.error("Error getting message payload buffer: ", e);
@@ -275,7 +285,8 @@ public class SerialMessage {
             resultByteBuffer.write(transmitOptions);
         }
 
-        if (messageType == SerialMessageType.Request && messageClass.requiresRequest()) {
+        if (callbackInsertedInPayload == false && messageType == SerialMessageType.Request
+                && messageClass.requiresRequest()) {
             resultByteBuffer.write(callbackId);
         }
 

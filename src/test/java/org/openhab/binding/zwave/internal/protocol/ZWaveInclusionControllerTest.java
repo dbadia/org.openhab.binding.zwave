@@ -26,6 +26,7 @@ import org.openhab.binding.zwave.internal.protocol.ZWaveDeviceClass.Generic;
 import org.openhab.binding.zwave.internal.protocol.ZWaveDeviceClass.Specific;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveInclusionEvent;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.ZWaveInclusionState;
 
@@ -235,5 +236,39 @@ public class ZWaveInclusionControllerTest {
         txFrame = txCapture.getAllValues().get(1);
         assertTrue(Arrays.equals(new byte[] { 5 }, txFrame.getPayloadBuffer()));
         assertTrue(txFrame.getSerialMessage().getCallbackId() != 0);
+    }
+
+    @Test
+    public void testSmartStartInclusionAttachesEntry() {
+        ZWaveController controller = Mockito.mock(ZWaveController.class);
+        ArgumentCaptor<ZWaveMessagePayloadTransaction> txCapture = ArgumentCaptor
+                .forClass(ZWaveMessagePayloadTransaction.class);
+        Mockito.doNothing().when(controller).enqueue(txCapture.capture());
+
+        ArgumentCaptor<ZWaveNode> nodeCapture = ArgumentCaptor.forClass(ZWaveNode.class);
+        Mockito.doNothing().when(controller).includeNode(nodeCapture.capture());
+
+        ZWaveS2DskFile.Entry entry = ZWaveS2DskFile.parseEntry(
+                "900134170003456830452308791501671993547488559311424600100409701792022000789174791233712803");
+        byte[] homeId = entry.getNwiHomeId();
+
+        ZWaveInclusionController inclusionController = new ZWaveInclusionController(controller,
+                new ZWaveSecurityNetworkKeys());
+        inclusionController.startSmartStartInclusion(homeId, entry);
+        assertEquals(ZWaveInclusionState.IncludeSent, inclusionController.getState());
+        assertEquals(1, txCapture.getAllValues().size());
+        assertArrayEquals(new byte[] { (byte) 0xC8, homeId[0], homeId[1], homeId[2], homeId[3] },
+                txCapture.getAllValues().get(0).getPayloadBuffer());
+
+        inclusionController.ZWaveIncomingEvent(new ZWaveInclusionEvent(ZWaveInclusionState.IncludeStart));
+        inclusionController.ZWaveIncomingEvent(new ZWaveInclusionEvent(ZWaveInclusionState.IncludeSlaveFound, 31,
+                Basic.BASIC_TYPE_ROUTING_SLAVE, Generic.GENERIC_TYPE_ENTRY_CONTROL, Specific.SPECIFIC_TYPE_NOT_USED,
+                List.of(CommandClass.COMMAND_CLASS_SECURITY_2)));
+        inclusionController.ZWaveIncomingEvent(new ZWaveInclusionEvent(ZWaveInclusionState.IncludeProtocolDone));
+
+        assertEquals(1, nodeCapture.getAllValues().size());
+        ZWaveNode included = nodeCapture.getAllValues().get(0);
+        assertEquals(31, included.getNodeId());
+        assertSame(entry, included.getSmartStartEntry());
     }
 }

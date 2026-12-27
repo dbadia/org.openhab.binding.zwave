@@ -23,6 +23,8 @@ import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.zwave.internal.protocol.SerialMessage.SerialMessageClass;
@@ -40,10 +42,12 @@ import org.openhab.binding.zwave.internal.protocol.event.ZWaveNodeStatusEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveTransactionCompletedEvent;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStage;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeSerializer;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveSecurityNetworkKeys;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoHardwareRngCoordinator;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperations;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoOperationsFactory;
+import org.openhab.binding.zwave.internal.protocol.serialmessage.AddNodeMessageClass;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.AssignReturnRouteMessageClass;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.AssignSucReturnRouteMessageClass;
 import org.openhab.binding.zwave.internal.protocol.serialmessage.ControllerSetDefaultMessageClass;
@@ -110,7 +114,11 @@ public class ZWaveController {
     private int secureInclusionMode = 0;
     private Set<SerialMessageClass> apiCapabilities = new HashSet<>();
 
+    private static final Pattern ZWAVE_VERSION_PATTERN = Pattern.compile("(\\d+)\\.(\\d+)");
+
     private ZWaveInclusionController inclusionController = null;
+    private volatile boolean smartStartListening = false;
+    private ZWaveS2DskFile s2DskFile = new ZWaveS2DskFile();
     private int defaultWakeupPeriod = 0;
     private int maxAwakePeriod;
 
@@ -131,6 +139,7 @@ public class ZWaveController {
 
     public void shutdown() {
         logger.debug("Shutting down ZWave controller");
+        smartStartListening = false;
         transactionManager.shutdown();
         for (ZWaveNode node : zwaveNodes.values()) {
             node.close();
@@ -409,6 +418,7 @@ public class ZWaveController {
             }
             logger.debug("All init threads complete");
             notifyEventListeners(new ZWaveNetworkStateEvent(true));
+            startSmartStartListen();
         }
     }
 
@@ -719,6 +729,8 @@ public class ZWaveController {
             return;
         }
 
+        stopSmartStartListen();
+
         logger.debug("ZWave controller start inclusion - mode {}", inclusionMode);
 
         // Check if the stick supports NWI - if not, revert to HPI
@@ -758,6 +770,8 @@ public class ZWaveController {
             return null;
         }
 
+        stopSmartStartListen();
+
         inclusionController = new ZWaveInclusionController(this, networkSecurityKeys);
         return inclusionController.startExclusion();
     }
@@ -795,6 +809,111 @@ public class ZWaveController {
     protected void includeDone() {
         logger.debug("ZWaveController include done");
         inclusionController = null;
+        startSmartStartListen();
+    }
+
+    /**
+     * Checks if the given Z-Wave stack version string indicates SDK 6.81+ (Z-Wave 6.01+), which is required for
+     * SmartStart support.
+     */
+    public static boolean isSmartStartSupportedVersion(String version) {
+        if (version == null) {
+            return false;
+        }
+        Matcher matcher = ZWAVE_VERSION_PATTERN.matcher(version);
+        if (matcher.find() == false) {
+            return false;
+        }
+        int major = Integer.parseInt(matcher.group(1));
+        int minor = Integer.parseInt(matcher.group(2));
+        return major > 6 || (major == 6 && minor >= 1);
+    }
+
+    /**
+     * Returns true if the controller firmware and Serial API capabilities support SmartStart inclusion.
+     */
+    public boolean isSmartStartSupported() {
+        return hasApiCapability(SerialMessageClass.AddNodeToNetwork) && isSmartStartSupportedVersion(zwaveVersion);
+    }
+
+    public boolean isSmartStartListening() {
+        return smartStartListening;
+    }
+
+    void setS2DskFile(ZWaveS2DskFile s2DskFile) {
+        this.s2DskFile = s2DskFile;
+    }
+
+    /**
+     * Places the controller into SmartStart listen mode if supported and no inclusion/exclusion is currently active.
+     */
+    public void startSmartStartListen() {
+        if (isSmartStartSupported() == false) {
+            logger.debug("SmartStart not supported by controller (version={}), skipping listen mode", zwaveVersion);
+            return;
+        }
+        if (inclusionController != null) {
+            logger.debug("SmartStart listen deferred: inclusion/exclusion already running");
+            return;
+        }
+        if (smartStartListening) {
+            return;
+        }
+        smartStartListening = true;
+        logger.debug("Enabling SmartStart listen mode");
+        enqueue(new AddNodeMessageClass().doRequestSmartStart());
+    }
+
+    /**
+     * Stops SmartStart listen mode if currently active.
+     */
+    public void stopSmartStartListen() {
+        if (smartStartListening == false) {
+            return;
+        }
+        smartStartListening = false;
+        logger.debug("Stopping SmartStart listen mode");
+        enqueue(new AddNodeMessageClass().doRequestStop(true));
+    }
+
+    private boolean hasNodeInSecurityBootstrap() {
+        for (ZWaveNode node : zwaveNodes.values()) {
+            if (node.getNodeInitStage() == ZWaveNodeInitStage.SECURITY_REPORT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Handles an incoming SmartStart Prime frame (ApplicationUpdate 0x86) containing the device's NWI Home ID.
+     * If the Home ID matches a provisioned entry in the DSK file, starts SmartStart Home-ID inclusion.
+     */
+    public void handleSmartStartHomeIdReceived(byte[] nwiHomeId) {
+        String homeIdHex = ZWaveS2DskFile.formatHomeId(nwiHomeId);
+        logger.debug("SmartStart: Received Prime frame for Home ID {}", homeIdHex);
+
+        if (inclusionController != null) {
+            logger.debug("SmartStart: Ignoring Home ID {} because inclusion/exclusion is already running", homeIdHex);
+            return;
+        }
+        if (hasNodeInSecurityBootstrap()) {
+            logger.debug("SmartStart: Deferring Home ID {} while another node is in security bootstrapping", homeIdHex);
+            return;
+        }
+
+        List<ZWaveS2DskFile.Entry> entries = s2DskFile.readEntries(255);
+        ZWaveS2DskFile.Entry match = ZWaveS2DskFile.findMatchByHomeId(entries, nwiHomeId);
+        if (match == null) {
+            logger.debug("SmartStart: Home ID {} not found in {}, ignoring", homeIdHex, s2DskFile.getPath());
+            return;
+        }
+
+        logger.info("SmartStart: Home ID {} matched entry in {} (DSK {}), starting inclusion", homeIdHex,
+                s2DskFile.getPath(), ZWaveS2DskFile.formatDsk(match.getDskBytes(), true));
+        stopSmartStartListen();
+        inclusionController = new ZWaveInclusionController(this, networkSecurityKeys);
+        inclusionController.startSmartStartInclusion(nwiHomeId, match);
     }
 
     /**

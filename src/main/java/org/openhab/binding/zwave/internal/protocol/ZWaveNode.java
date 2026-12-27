@@ -49,6 +49,7 @@ import org.openhab.binding.zwave.internal.protocol.event.ZWaveEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveNodeStatusEvent;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStage;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayloadBuilder;
 import org.slf4j.Logger;
@@ -149,6 +150,9 @@ public class ZWaveNode {
 
     @XStreamOmitField
     Long inclusionTimer = null;
+
+    @XStreamOmitField
+    private ZWaveS2DskFile.Entry smartStartEntry = null;
 
     // This is only false during
     @XStreamOmitField
@@ -1523,6 +1527,14 @@ public class ZWaveNode {
 
     public void setInclusionTimer() {
         inclusionTimer = System.nanoTime();
+    }
+
+    public ZWaveS2DskFile.Entry getSmartStartEntry() {
+        return smartStartEntry;
+    }
+
+    public void setSmartStartEntry(ZWaveS2DskFile.Entry smartStartEntry) {
+        this.smartStartEntry = smartStartEntry;
     }
 
     /**
