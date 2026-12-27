@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 
 import org.openhab.binding.zwave.internal.protocol.SerialMessage;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass;
+import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveS2BitmaskEnumType;
@@ -257,8 +258,12 @@ public class CommandClassSecurity2V1 {
             }
             commandClasses.add(commandClassKey);
         }
-        logger.debug("NODE {}: SECURITY_2 << COMMANDS_SUPPORTED_REPORT commandClasses={}", nodeId,
-                commandClasses.stream().map(c -> String.format("0x%02X", c)).collect(Collectors.toList()));
+        logger.debug("NODE {}: SECURITY_2 << COMMANDS_SUPPORTED_REPORT commandClasses={}\n{}", nodeId,
+                commandClasses.stream().map(c -> String.format("0x%02X", c)).collect(Collectors.toList()),
+                commandClasses.stream().map(c -> {
+                    CommandClass cc = CommandClass.getCommandClass(c);
+                    return String.format("0x%02X %s", c, cc == null ? "UNKNOWN" : cc.name());
+                }).collect(Collectors.joining("\n")));
         return commandClasses;
     }
 
