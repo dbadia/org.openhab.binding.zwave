@@ -13,7 +13,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * As of Java 12, the default JCE provider does not support AES CCM for some reason. So we use Bouncy Castle
+ * As of Java 21, the default JCE provider does not support AES CCM for some reason.
+ * So we use Bouncy Castle
  *
  * @author Dave Badia
  *
@@ -56,7 +57,6 @@ class ZWaveCryptoAesAeadCcmBouncyCastle {
         // CCMParameters is deprecated
         AEADParameters params = new AEADParameters(DUMMY_AES_KEY_PARAMETER, AES_CCM_TAG_LENGTH_BITS, DUMMY_NONCE,
                 additionalAuthenticationData);
-        // TODO: cache the output size?
         CCMBlockCipher cipher = new CCMBlockCipher(new AESEngine());
         cipher.init(true, params);
         return cipher.getOutputSize(plaintextLength);
