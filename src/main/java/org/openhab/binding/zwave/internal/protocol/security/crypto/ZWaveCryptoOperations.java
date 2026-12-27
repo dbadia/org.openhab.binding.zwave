@@ -5,6 +5,7 @@ import static org.openhab.binding.zwave.internal.protocol.SerialMessage.bb2hex;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.PrivateKey;
+import java.security.Provider;
 import java.security.SecureRandom;
 import java.security.interfaces.XECPrivateKey;
 import java.util.Arrays;
@@ -37,6 +38,8 @@ import com.google.common.annotations.VisibleForTesting;
  */
 public class ZWaveCryptoOperations {
     private static final Logger logger = LoggerFactory.getLogger(ZWaveCryptoOperations.class);
+
+    private static final Provider BC_PROVIDER = new BouncyCastleProvider();
 
     public static final byte RNG_ENTROPY_BYTE_LENGTH = 32;
     public static final int NETWORK_SECURITY_AES_KEY_SIZE_IN_BITS = 128;
@@ -268,7 +271,7 @@ public class ZWaveCryptoOperations {
     public static byte[] performAesCmac(SecretKey secretKey, byte[]... dataToMacArray) throws ZWaveCryptoException {
         try {
             // As of java 17, AESCMAC is not supported in the JDK, so we use BouncyCastle
-            Mac mac = Mac.getInstance("AESCMAC", new BouncyCastleProvider()); // TODO: consolidate usage of BC
+            Mac mac = Mac.getInstance("AESCMAC", BC_PROVIDER);
             mac.init(secretKey);
             for (byte[] bytes : dataToMacArray) {
                 mac.update(bytes);

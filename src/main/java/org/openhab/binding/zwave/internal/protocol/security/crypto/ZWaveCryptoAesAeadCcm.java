@@ -30,32 +30,16 @@ class ZWaveCryptoAesAeadCcm {
      * 3.6.4.4.1 CCM profile CC:009F.01.00.11.006
      * The Authentication tag length MUST be 8 bytes (M = 8 bytes). L is implied by the 13 byte nonce (L = 15 - N)
      */
-    private static final int AES_CCM_TAG_LENGTH_BITS = 8 * 8;
+    private static final int AES_CCM_TAG_LENGTH_BYTES = 8;
+    private static final int AES_CCM_TAG_LENGTH_BITS = AES_CCM_TAG_LENGTH_BYTES * 8;
     /**
      * 3.6.4.4.1 CCM profile CC:009F.01.00.11.006
      * The Nonce length MUST be 13 bytes (N = 13 bytes)
      */
     private static final int AES_CCM_NONCE_LENGTH = 13;
 
-    /**
-     * Only used for output size computation, never used for encryption or decryption
-     */
-    private static final KeyParameter DUMMY_AES_KEY_PARAMETER = new KeyParameter(new byte[16]);
-    /**
-     * Only used for output size computation, never used for encryption or decryption
-     */
-    private static final byte[] DUMMY_NONCE = new byte[AES_CCM_NONCE_LENGTH];
-
-    protected ZWaveCryptoAesAeadCcm() {
-    }
-
     public int computeAesCcmOutputSize(int plaintextLength, byte[] nonce, byte[] additionalAuthenticationData) {
-        // CCMParameters is deprecated
-        AEADParameters params = new AEADParameters(DUMMY_AES_KEY_PARAMETER, AES_CCM_TAG_LENGTH_BITS, DUMMY_NONCE,
-                additionalAuthenticationData);
-        CCMModeCipher cipher = CCMBlockCipher.newInstance(AESEngine.newInstance());
-        cipher.init(true, params);
-        return cipher.getOutputSize(plaintextLength);
+        return plaintextLength + AES_CCM_TAG_LENGTH_BYTES;
     }
 
     public byte[] performAesCcmCrypt(boolean encrypt, byte[] inputBytes, byte[] keyBytes, byte[] nonce,
