@@ -554,6 +554,35 @@ public class ZWaveSecurity2CommandClassTest {
         assertNull(s2.waitForKexReportFromNode(TimeUnit.MILLISECONDS, 50));
     }
 
+    @Test
+    public void testBuildKexSetDoesNotWaitForDataAndWaitForPublicKeyReport() {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        s2.setIsPairing(true);
+        s2.buildKeysToSendList(List.of(ZWaveKeyType.S2_AUTHENTICATED));
+        ZWaveKexData kexSetData = new ZWaveKexData(false, ZWaveS2KexScheme._1, ZWaveS2ECDHProfile.Curve25519,
+                List.of(ZWaveKeyType.S2_AUTHENTICATED));
+        ZWaveCommandClassTransactionPayload kexSet = (ZWaveCommandClassTransactionPayload) s2
+                .buildKexSetMessageForInitialKeyExchange(kexSetData);
+        assertNull(kexSet.getExpectedResponseCommandClass());
+        assertNull(s2.waitForPublicKeyReportFromNode(TimeUnit.MILLISECONDS, 50));
+
+        byte[] payload = new byte[35];
+        payload[0] = (byte) CommandClass.COMMAND_CLASS_SECURITY_2.getKey();
+        payload[1] = PUBLIC_KEY_REPORT;
+        payload[2] = 0x00; // includingNode=false
+        // DSK bytes 0..1 obfuscated as 0x00, remaining 30 bytes non-zero
+        for (int i = 5; i < payload.length; i++) {
+            payload[i] = (byte) i;
+        }
+        s2.handlePublicKeyReport(new ZWaveCommandClassPayload(payload), 0);
+        byte[] received = s2.waitForPublicKeyReportFromNode(TimeUnit.SECONDS, 1);
+        assertNotNull(received);
+        assertEquals(32, received.length);
+        assertEquals(0, received[0]);
+        assertEquals(0, received[1]);
+        assertEquals(5, received[2]);
+    }
+
     /**
      * CC:009F.01.01.11.001 NONCE_GET carries a sequence number
      */

@@ -777,11 +777,9 @@ public class ZWaveNodeInitStageAdvancer {
                         grantedKeysList);
                 if (processTransaction(security2CommandClass.buildKexSetMessageForInitialKeyExchange(kexSetData),
                         INCLUSION_TIMER_20_SEC_NANOS, 3) == false) {
-                    security2TimeoutOccurred("PUBLIC_KEY_REPORT");
+                    security2TimeoutOccurred("KEX_SET");
                     return;
                 }
-                //
-                long elapsedRoundtripTimeMillis = System.currentTimeMillis() - startTime;
 
                 // Step 6. is executed on the joining node
                 // see CC:009F.01.00.11.05D
@@ -795,7 +793,17 @@ public class ZWaveNodeInitStageAdvancer {
                     return;
                 }
 
-                byte[] deviceEcdhPublicKeyBytes = security2CommandClass.getDeviceEcdhPublicKeyBytes();
+                byte[] deviceEcdhPublicKeyBytes = security2CommandClass
+                        .waitForPublicKeyReportFromNode(TimeUnit.NANOSECONDS, INCLUSION_TIMER_20_SEC_NANOS);
+                if (shouldContinueS2Pairing(security2CommandClass) == false) {
+                    haltS2Pairing(security2CommandClass);
+                    return;
+                }
+                if (deviceEcdhPublicKeyBytes == null) {
+                    security2TimeoutOccurred("PUBLIC_KEY_REPORT");
+                    return;
+                }
+                long elapsedRoundtripTimeMillis = System.currentTimeMillis() - startTime;
                 if (deviceEcdhPublicKeyBytes.length != selectedEcdhProfile.getPublicKeyLengthInBytes()) {
                     logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=ECDH_DEVICE_PUB_INVALID_LENGTH {}",
                             node.getNodeId(), deviceEcdhPublicKeyBytes.length);

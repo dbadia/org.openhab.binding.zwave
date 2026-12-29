@@ -1041,9 +1041,11 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      */
     public ZWaveMessagePayloadTransaction buildKexSetMessageForInitialKeyExchange(ZWaveKexData kexSetData) {
         this.kexSetDataSentToNode = kexSetData;
+        synchronized (kexDataLock) {
+            this.deviceEcdhPublicKeyBytes = null;
+        }
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
                 getNode().getNodeId(), CommandClassSecurity2V1.buildKexSet(getNode().getNodeId(), kexSetData))
-                .withExpectedResponseCommand(CommandClassSecurity2V1.PUBLIC_KEY_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
     }
@@ -1068,7 +1070,7 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             // received command
             logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=SPEC_VIOLOATION INCLUDING_NODE bit was set to 1",
                     getNode().getNodeId());
-            continueSecureInclusion.set(false);
+            abortSecureInclusion();
             return;
         }
 
@@ -1080,13 +1082,16 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
                 && (tempDeviceEcdhPublicKeyBytes[0] != 0 || tempDeviceEcdhPublicKeyBytes[1] != 0)) {
             logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=DSK_BYTES_NOT_OBFUSCATED",
                     getNode().getNodeId());
-            continueSecureInclusion.set(false);
+            abortSecureInclusion();
             return;
         }
 
         // CC:009F.01.08.11.007 The public key MUST be unique for each node. The length of this field is determined by
         // the chosen ECDH profile. Refer to Table 18.
-        this.deviceEcdhPublicKeyBytes = tempDeviceEcdhPublicKeyBytes;
+        synchronized (kexDataLock) {
+            this.deviceEcdhPublicKeyBytes = tempDeviceEcdhPublicKeyBytes;
+            kexDataLock.notifyAll();
+        }
     }
 
     public ZWaveMessagePayloadTransaction buildPublicKeyReportMessage(byte[] ourPublicKeyBytes) throws IOException {
@@ -1581,6 +1586,25 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
             ZWaveKexData kexdata = kexReportDataFromNode;
             kexReportDataFromNode = null;
             return kexdata;
+        }
+    }
+
+    /**
+     * @return the node's ECDH public key bytes received in PUBLIC_KEY_REPORT, or null if the timeout was reached
+     */
+    public byte[] waitForPublicKeyReportFromNode(TimeUnit unit, long duration) {
+        long stopAfter = System.currentTimeMillis() + unit.toMillis(duration);
+        synchronized (kexDataLock) {
+            while (deviceEcdhPublicKeyBytes == null && System.currentTimeMillis() < stopAfter
+                    && continueSecureInclusion.get()) {
+                try {
+                    kexDataLock.wait(Math.max(1, stopAfter - System.currentTimeMillis()));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return deviceEcdhPublicKeyBytes;
         }
     }
 
