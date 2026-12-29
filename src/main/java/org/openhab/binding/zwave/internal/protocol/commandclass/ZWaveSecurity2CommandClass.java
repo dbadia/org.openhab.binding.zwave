@@ -913,7 +913,6 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     public ZWaveMessagePayloadTransaction buildKexGetMessage() {
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
                 getNode().getNodeId(), CommandClassSecurity2V1.buildKexGet(getNode().getNodeId()))
-                .withExpectedResponseCommand(CommandClassSecurity2V1.KEX_REPORT)
                 .withPriority(TransactionPriority.Immediate).build();
         return payload;
     }
@@ -951,15 +950,15 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         } catch (ZWaveProtocolViolationException e) {
             logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=SPEC_VIOLATION {}", getNode().getNodeId(),
                     e.getMessage());
-            continueSecureInclusion.set(false);
             protocolViolationException = e;
+            abortSecureInclusion();
             return;
         }
 
         // Echo bit must be false / 0
         if (echoBit) {
             logger.error("NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_REPORT_ECHO_1", getNode().getNodeId());
-            continueSecureInclusion.set(false);
+            abortSecureInclusion();
             return;
         }
         synchronized (kexDataLock) {
@@ -1493,6 +1492,9 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
 
     private void abortSecureInclusion() {
         continueSecureInclusion.set(false);
+        synchronized (kexDataLock) {
+            kexDataLock.notifyAll();
+        }
         synchronized (responseQueuedLock) {
             responseQueuedLock.notifyAll();
         }
@@ -1565,12 +1567,14 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
     public ZWaveKexData waitForKexReportFromNode(TimeUnit unit, long duration) {
         long stopAfter = System.currentTimeMillis() + unit.toMillis(duration);
         synchronized (kexDataLock) {
-            while (kexReportDataFromNode == null && System.currentTimeMillis() < stopAfter) {
+            while (kexReportDataFromNode == null && System.currentTimeMillis() < stopAfter
+                    && continueSecureInclusion.get()) {
                 try {
-                    kexDataLock.wait();
+                    kexDataLock.wait(Math.max(1, stopAfter - System.currentTimeMillis()));
                 } catch (InterruptedException e) {
                     // As recommended in Java Concurrency in Practice, Brian Goetz
                     Thread.currentThread().interrupt();
+                    break;
                 }
             }
             // kexReportDataFromNode may be null, which signals to the caller that it was a timeout

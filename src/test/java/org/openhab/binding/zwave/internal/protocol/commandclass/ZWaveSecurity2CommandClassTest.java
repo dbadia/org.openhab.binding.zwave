@@ -546,6 +546,14 @@ public class ZWaveSecurity2CommandClassTest {
         assertNotNull(acceptedAccess.waitForKexReportFromNode(TimeUnit.SECONDS, 1));
     }
 
+    @Test
+    public void testBuildKexGetDoesNotWaitForDataAndWaitTimesOut() {
+        ZWaveSecurity2CommandClass s2 = buildZWaveSecurity2CommandClass();
+        ZWaveCommandClassTransactionPayload kexGet = (ZWaveCommandClassTransactionPayload) s2.buildKexGetMessage();
+        assertNull(kexGet.getExpectedResponseCommandClass());
+        assertNull(s2.waitForKexReportFromNode(TimeUnit.MILLISECONDS, 50));
+    }
+
     /**
      * CC:009F.01.01.11.001 NONCE_GET carries a sequence number
      */
