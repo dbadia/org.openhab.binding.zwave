@@ -911,6 +911,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
      * See CC:009F.01.00.11.057 and CC:009F.01.06.11.001
      */
     public ZWaveMessagePayloadTransaction buildKexGetMessage() {
+        // Do not set withExpectedResponseCommand(KEX_REPORT): the joining node may reply (and retransmit per spec)
+        // before the controller delivers the SendData callback that moves the transaction from WAIT_REQUEST to
+        // WAIT_DATA, which would cause ZWaveTransactionManager to miss the reply and time out. Callers await
+        // KEX_REPORT via waitForKexReportFromNode().
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
                 getNode().getNodeId(), CommandClassSecurity2V1.buildKexGet(getNode().getNodeId()))
                 .withPriority(TransactionPriority.Immediate).build();
@@ -1044,6 +1048,10 @@ public class ZWaveSecurity2CommandClass extends ZWaveCommandClass implements ZWa
         synchronized (kexDataLock) {
             this.deviceEcdhPublicKeyBytes = null;
         }
+        // Do not set withExpectedResponseCommand(PUBLIC_KEY_REPORT): the joining node may reply (and retransmit per
+        // spec) before the controller delivers the SendData callback that moves the transaction from WAIT_REQUEST to
+        // WAIT_DATA, which would cause ZWaveTransactionManager to miss the reply and time out. Callers await
+        // PUBLIC_KEY_REPORT via waitForPublicKeyReportFromNode().
         ZWaveCommandClassTransactionPayload payload = new ZWaveCommandClassTransactionPayloadBuilder(
                 getNode().getNodeId(), CommandClassSecurity2V1.buildKexSet(getNode().getNodeId(), kexSetData))
                 .withPriority(TransactionPriority.Immediate).build();
