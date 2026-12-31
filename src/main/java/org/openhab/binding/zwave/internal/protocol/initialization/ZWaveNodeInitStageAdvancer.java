@@ -61,6 +61,7 @@ import org.openhab.binding.zwave.internal.protocol.event.ZWaveInclusionEvent;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveInitializationStateEvent;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveKexData;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveProtocolViolationException;
+import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2AuthCoordinator;
 import org.openhab.binding.zwave.internal.protocol.security.ZWaveS2DskFile;
 import org.openhab.binding.zwave.internal.protocol.security.crypto.ZWaveCryptoException;
 import org.openhab.binding.zwave.internal.protocol.security.enums.ZWaveKeyType;
@@ -152,6 +153,7 @@ public class ZWaveNodeInitStageAdvancer {
     private boolean initRunning = true;
 
     private ZWaveS2DskFile s2DskFile;
+    private ZWaveS2AuthCoordinator s2AuthCoordinator;
 
     private ThingType thingType = null;
 
@@ -747,23 +749,53 @@ public class ZWaveNodeInitStageAdvancer {
                     }
                 }
 
-                // Authenticated keys can only be granted if the operator supplied the node's DSK or PIN, see
-                // ZWaveS2DskFile
+                // Authenticated keys can be granted using either a pre-supplied entry in ZWaveS2DskFile or an
+                // interactive prompt via ZWaveS2AuthCoordinator (/zwave/s2).
                 List<ZWaveS2DskFile.Entry> dskEntries = new ArrayList<>();
+                ZWaveS2DskFile.Entry uiProvidedDskEntry = null;
+                boolean useUiForPin = false;
                 if (requestedKeysList.stream().anyMatch(ZWaveKeyType::isAuthenticated)) {
                     dskEntries = getS2DskFile().readEntries(node.getNodeId());
                     if (dskEntries.isEmpty()) {
-                        requestedKeysList.removeIf(ZWaveKeyType::isAuthenticated);
-                        logger.info(
-                                "NODE {}: SECURITY_2_INC no DSK entries in {}, authenticated keys will not be granted",
-                                node.getNodeId(), getS2DskFile().getPath());
-                        if (requestedKeysList.isEmpty()
-                                || (requestedKeysList.size() == 1 && ZWaveKeyType.S0 == requestedKeysList.get(0))) {
-                            logger.error(
-                                    "NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_DSK node requires an authenticated key, add its DSK to {}",
+                        ZWaveS2AuthCoordinator coordinator = getS2AuthCoordinator();
+                        if (coordinator != null) {
+                            boolean allowUnauthenticated = ZWaveS2AuthCoordinator
+                                    .isUnauthenticatedAllowed(requestedKeysList);
+                            ZWaveS2AuthCoordinator.KeyChoiceResult choice = coordinator.awaitKeyChoice(node.getNodeId(),
+                                    requestedKeysList, allowUnauthenticated);
+                            if (choice == null
+                                    || choice.getAction() == ZWaveS2AuthCoordinator.KeyChoiceAction.CANCEL) {
+                                logger.info("NODE {}: SECURITY_2_INC State=FAILED, Reason=USER_CANCELLED_OR_TIMEOUT",
+                                        node.getNodeId());
+                                haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
+                                return;
+                            } else if (choice
+                                    .getAction() == ZWaveS2AuthCoordinator.KeyChoiceAction.PAIR_UNAUTHENTICATED) {
+                                requestedKeysList.removeIf(ZWaveKeyType::isAuthenticated);
+                                logger.info(
+                                        "NODE {}: SECURITY_2_INC user chose to pair without authentication (S2 Unauthenticated)",
+                                        node.getNodeId());
+                            } else if (choice
+                                    .getAction() == ZWaveS2AuthCoordinator.KeyChoiceAction.AUTHENTICATE_WITH_DSK) {
+                                uiProvidedDskEntry = choice.getDskEntry();
+                            } else if (choice
+                                    .getAction() == ZWaveS2AuthCoordinator.KeyChoiceAction.AUTHENTICATE_WITH_PIN) {
+                                uiProvidedDskEntry = choice.getDskEntry();
+                                useUiForPin = (uiProvidedDskEntry == null);
+                            }
+                        } else {
+                            requestedKeysList.removeIf(ZWaveKeyType::isAuthenticated);
+                            logger.info(
+                                    "NODE {}: SECURITY_2_INC no DSK entries in {}, authenticated keys will not be granted",
                                     node.getNodeId(), getS2DskFile().getPath());
-                            haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
-                            return;
+                            if (requestedKeysList.isEmpty()
+                                    || (requestedKeysList.size() == 1 && ZWaveKeyType.S0 == requestedKeysList.get(0))) {
+                                logger.error(
+                                        "NODE {}: SECURITY_2_INC State=FAILED, Reason=NO_DSK node requires an authenticated key, add its DSK to {}",
+                                        node.getNodeId(), getS2DskFile().getPath());
+                                haltS2Pairing(security2CommandClass, KEX_FAIL_CANCEL);
+                                return;
+                            }
                         }
                     }
                 }
@@ -840,13 +872,39 @@ public class ZWaveNodeInitStageAdvancer {
                     // or scans the QR code from Node B in order to verify the DSK (refer to 3.6.6.2 and 3.6.6.4.1)
                     // see CC:009F.01.00.11.05F
 
-                    // --> Until there is a UI, the operator writes the DSK or PIN to a file before inclusion
-                    ZWaveS2DskFile.Entry dskEntry = ZWaveS2DskFile.findMatch(dskEntries, deviceEcdhPublicKeyBytes);
+                    ZWaveS2DskFile.Entry dskEntry = null;
+                    boolean fromDskFile = false;
+
+                    if (uiProvidedDskEntry != null) {
+                        if (uiProvidedDskEntry.isPinOnly() || ZWaveS2DskFile
+                                .findMatch(List.of(uiProvidedDskEntry), deviceEcdhPublicKeyBytes) != null) {
+                            dskEntry = uiProvidedDskEntry;
+                        } else {
+                            logger.warn(
+                                    "NODE {}: SECURITY_2_INC QR/DSK supplied at Step 4b did not match partial DSK {}, prompting for PIN/QR at Step 8",
+                                    node.getNodeId(), ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, true));
+                            useUiForPin = true;
+                        }
+                    }
+
+                    if (dskEntry == null && useUiForPin) {
+                        ZWaveS2AuthCoordinator coordinator = getS2AuthCoordinator();
+                        if (coordinator != null) {
+                            dskEntry = coordinator.awaitPinOrDsk(node.getNodeId(), deviceEcdhPublicKeyBytes);
+                        }
+                    }
+
+                    if (dskEntry == null && dskEntries.isEmpty() == false) {
+                        dskEntry = ZWaveS2DskFile.findMatch(dskEntries, deviceEcdhPublicKeyBytes);
+                        if (dskEntry != null) {
+                            fromDskFile = true;
+                        }
+                    }
+
                     if (dskEntry == null) {
                         logger.error(
-                                "NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_FAIL_DSK no entry in {} matches the node's DSK {}",
-                                node.getNodeId(), getS2DskFile().getPath(),
-                                ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, true));
+                                "NODE {}: SECURITY_2_INC State=FAILED, Reason=KEX_FAIL_DSK no matching DSK/PIN for node DSK {}",
+                                node.getNodeId(), ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, true));
                         haltS2Pairing(security2CommandClass, KEX_FAIL_DSK);
                         return;
                     }
@@ -865,18 +923,22 @@ public class ZWaveNodeInitStageAdvancer {
                     // Step 8 A2: a. The user MUST be prompted a dialog to visually validate the bytes 3..16 of Node
                     // B’s DSK.
                     // see CC:009F.01.00.11.05F
-                    // --> a full DSK entry has been validated against bytes 3..16 above. For a PIN only entry, the DSK
-                    // is logged so the user can compare it to the device label
-                    if (dskEntry.isPinOnly()) {
-                        logger.info(
-                                "NODE {}: SECURITY_2_INC using the PIN from {}, check that the node's DSK {} matches the device label",
-                                node.getNodeId(), getS2DskFile().getPath(),
-                                ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, false));
+                    if (fromDskFile) {
+                        if (dskEntry.isPinOnly()) {
+                            logger.info(
+                                    "NODE {}: SECURITY_2_INC using the PIN from {}, check that the node's DSK {} matches the device label",
+                                    node.getNodeId(), getS2DskFile().getPath(),
+                                    ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, false));
+                        } else {
+                            logger.info("NODE {}: SECURITY_2_INC using the matching DSK from {}", node.getNodeId(),
+                                    getS2DskFile().getPath());
+                        }
+                        usedDskEntry = dskEntry;
                     } else {
-                        logger.info("NODE {}: SECURITY_2_INC using the matching DSK from {}", node.getNodeId(),
-                                getS2DskFile().getPath());
+                        logger.info("NODE {}: SECURITY_2_INC using {} supplied via /zwave/s2 UI for DSK {}",
+                                node.getNodeId(), dskEntry.isPinOnly() ? "PIN" : "QR/DSK",
+                                ZWaveS2DskFile.formatDsk(deviceEcdhPublicKeyBytes, false));
                     }
-                    usedDskEntry = dskEntry;
                 }
 
                 if (shouldContinueS2Pairing(security2CommandClass) == false) {
@@ -1074,6 +1136,11 @@ public class ZWaveNodeInitStageAdvancer {
                 controller.notifyEventListeners(
                         new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeComplete, node.getNodeId()));
                 logger.info("NODE {}: SECURITY_2_INC State=COMPLETE", node.getNodeId());
+                ZWaveS2AuthCoordinator completedCoordinator = getS2AuthCoordinator();
+                if (completedCoordinator != null) {
+                    completedCoordinator.notifyCompleted(node.getNodeId(),
+                            "Node " + node.getNodeId() + ": S2 inclusion complete (" + grantedKeysList + ").");
+                }
                 if (usedDskEntry != null) {
                     getS2DskFile().remove(usedDskEntry, node.getNodeId());
                 }
@@ -1092,6 +1159,11 @@ public class ZWaveNodeInitStageAdvancer {
             controller.notifyEventListeners(
                     new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeFailed, node.getNodeId()));
             logger.error("NODE {}: SECURITY_2_INC State=FAILED", node.getNodeId(), e);
+            ZWaveS2AuthCoordinator failedCoordinator = getS2AuthCoordinator();
+            if (failedCoordinator != null) {
+                failedCoordinator.notifyFailed(node.getNodeId(),
+                        "Node " + node.getNodeId() + ": S2 inclusion failed (" + e.getMessage() + ").");
+            }
             node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
         }
     }
@@ -1106,6 +1178,18 @@ public class ZWaveNodeInitStageAdvancer {
     @VisibleForTesting
     void setS2DskFile(ZWaveS2DskFile s2DskFile) {
         this.s2DskFile = s2DskFile;
+    }
+
+    private ZWaveS2AuthCoordinator getS2AuthCoordinator() {
+        if (s2AuthCoordinator != null) {
+            return s2AuthCoordinator;
+        }
+        return ZWaveS2AuthCoordinator.getActiveInstance();
+    }
+
+    @VisibleForTesting
+    void setS2AuthCoordinator(ZWaveS2AuthCoordinator s2AuthCoordinator) {
+        this.s2AuthCoordinator = s2AuthCoordinator;
     }
 
     private boolean shouldContinueS2Pairing(ZWaveSecurity2CommandClass security2CommandClass) {
@@ -1130,6 +1214,12 @@ public class ZWaveNodeInitStageAdvancer {
         node.removeCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
         controller.notifyEventListeners(
                 new ZWaveInclusionEvent(ZWaveInclusionState.SecureIncludeFailed, node.getNodeId()));
+        ZWaveS2AuthCoordinator coordinator = getS2AuthCoordinator();
+        if (coordinator != null) {
+            String reason = failTypeParam != null ? failTypeParam.name() : "ABORTED";
+            coordinator.notifyFailed(node.getNodeId(),
+                    "Node " + node.getNodeId() + ": S2 inclusion failed (" + reason + ").");
+        }
         // Should we send a FAIL command to the device?
         ZWaveS2FailType failTypeToSend = failTypeParam;
         if (failTypeToSend == null && security2CommandClass.getProtocolViolationException() != null

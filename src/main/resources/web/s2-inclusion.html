@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Z-Wave S2 Inclusion</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --card: #ffffff;
+      --text: #1c2430;
+      --muted: #5a6577;
+      --border: #d8dee6;
+      --primary: #1976d2;
+      --primary-hover: #145ea8;
+      --secondary: #455a64;
+      --warn: #b26a00;
+      --danger: #c62828;
+      --success: #2e7d32;
+      --mono-bg: #eef2f6;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12161c;
+        --card: #1b212a;
+        --text: #e6edf3;
+        --muted: #9aa7b8;
+        --border: #2e3744;
+        --primary: #42a5f5;
+        --primary-hover: #2196f3;
+        --secondary: #607d8b;
+        --warn: #ffb74d;
+        --danger: #ef5350;
+        --success: #66bb6a;
+        --mono-bg: #11161d;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 1rem;
+    }
+    .container {
+      max-width: 560px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      margin: 0 0 0.25rem 0;
+      font-size: 1.35rem;
+    }
+    .subtitle {
+      margin: 0 0 1rem 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--mono-bg);
+      color: var(--text);
+      margin-bottom: 0.75rem;
+    }
+    .badge.ok { color: var(--success); }
+    .badge.err { color: var(--danger); }
+    .badge.warn { color: var(--warn); }
+    .dsk-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 1.05rem;
+      letter-spacing: 0.03em;
+      background: var(--mono-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem;
+      margin: 0.75rem 0;
+      word-break: break-all;
+      text-align: center;
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      margin-top: 1rem;
+    }
+    button {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--primary);
+      color: #fff;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border-color: var(--border);
+    }
+    button.secondary:hover { background: var(--mono-bg); }
+    button.danger {
+      background: transparent;
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    input[type="text"] {
+      width: 100%;
+      padding: 0.7rem 0.75rem;
+      font-size: 1.05rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .pin-input {
+      font-size: 1.5rem !important;
+      letter-spacing: 0.25em;
+      text-align: center;
+    }
+    .panel {
+      margin-top: 1rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+    }
+    .error-msg {
+      color: var(--danger);
+      font-size: 0.9rem;
+      margin-top: 0.5rem;
+      min-height: 1.2em;
+    }
+    .note {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-top: 0.5rem;
+    }
+    .meta {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin: 0.4rem 0;
+    }
+    video {
+      width: 100%;
+      max-height: 300px;
+      border-radius: 8px;
+      background: #000;
+      margin-top: 0.5rem;
+      object-fit: cover;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Z-Wave S2 Inclusion</h1>
+      <p class="subtitle">Listening for S2 authentication prompts from openHAB Scan</p>
+
+      <div id="status-badge" class="badge">Connecting...</div>
+      <div id="status-message"></div>
+      <div id="meta-line" class="meta hidden"></div>
+
+      <!-- Idle / Listening -->
+      <div id="view-idle" class="panel hidden">
+        <p class="note">
+          Start inclusion by clicking <strong>Scan</strong> on the Z-Wave binding in openHAB Main UI
+          (<em>Settings &rarr; Things &rarr; + &rarr; Z-Wave &rarr; Scan</em>), then put your device into inclusion mode.
+          Keep this page open &mdash; when an S2 device requests authentication, options will appear here automatically.
+        </p>
+      </div>
+
+      <!-- Step 4b: Key Choice -->
+      <div id="view-choice" class="panel hidden">
+        <div class="actions">
+          <button id="btn-choose-qr" type="button">1. Scan QR Code</button>
+          <button id="btn-choose-pin" type="button">2. Type 5-Digit Code</button>
+          <button id="btn-choose-unauth" type="button" class="secondary hidden">3. Pair without authentication</button>
+          <button id="btn-cancel-choice" type="button" class="danger">Cancel Inclusion</button>
+        </div>
+
+        <div id="qr-panel" class="panel hidden">
+          <div id="camera-area" class="hidden">
+            <video id="qr-video" autoplay playsinline muted></video>
+            <p class="note">Point the camera at the device's Z-Wave S2 QR code.</p>
+          </div>
+          <p id="camera-note" class="note hidden"></p>
+          <label for="qr-text" class="note" style="display:block; margin-bottom:0.35rem;">
+            Or paste the scanned QR code text (starts with <code>90</code>) or full 40-digit DSK:
+          </label>
+          <input id="qr-text" type="text" autocomplete="off" placeholder="90013417... or 34028-23669-...">
+          <div class="actions">
+            <button id="btn-submit-qr" type="button">Submit QR / DSK</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 8: Partial DSK + 5-Digit PIN -->
+      <div id="view-pin" class="panel hidden">
+        <p style="margin:0 0 0.25rem 0;">Verify the remaining groups match the device label:</p>
+        <div id="partial-dsk" class="dsk-box"></div>
+        <label for="pin-input" class="note" style="display:block; margin-bottom:0.35rem;">
+          Enter the underlined 5-digit PIN from the device label:
+        </label>
+        <input id="pin-input" class="pin-input" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5"
+               autocomplete="one-time-code" placeholder="00000">
+        <div class="actions">
+          <button id="btn-submit-pin" type="button">Submit 5-Digit PIN</button>
+          <button id="btn-cancel-pin" type="button" class="danger">Cancel Inclusion</button>
+        </div>
+      </div>
+
+      <div id="error-msg" class="error-msg"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const basePath = window.location.pathname.replace(/\/$/, '');
+      const statusBadge = document.getElementById('status-badge');
+      const statusMessage = document.getElementById('status-message');
+      const metaLine = document.getElementById('meta-line');
+      const viewIdle = document.getElementById('view-idle');
+      const viewChoice = document.getElementById('view-choice');
+      const viewPin = document.getElementById('view-pin');
+      const qrPanel = document.getElementById('qr-panel');
+      const cameraArea = document.getElementById('camera-area');
+      const cameraNote = document.getElementById('camera-note');
+      const qrVideo = document.getElementById('qr-video');
+      const qrText = document.getElementById('qr-text');
+      const partialDskEl = document.getElementById('partial-dsk');
+      const pinInput = document.getElementById('pin-input');
+      const btnChooseQr = document.getElementById('btn-choose-qr');
+      const btnChoosePin = document.getElementById('btn-choose-pin');
+      const btnChooseUnauth = document.getElementById('btn-choose-unauth');
+      const btnSubmitQr = document.getElementById('btn-submit-qr');
+      const btnSubmitPin = document.getElementById('btn-submit-pin');
+      const btnCancelChoice = document.getElementById('btn-cancel-choice');
+      const btnCancelPin = document.getElementById('btn-cancel-pin');
+      const errorMsg = document.getElementById('error-msg');
+
+      let currentSessionId = null;
+      let lastRenderedState = null;
+      let lastRenderedSession = null;
+      let cameraStream = null;
+      let qrScanTimer = null;
+
+      function setError(msg) {
+        errorMsg.textContent = msg || '';
+      }
+
+      function stopCamera() {
+        if (qrScanTimer) {
+          clearInterval(qrScanTimer);
+          qrScanTimer = null;
+        }
+        if (cameraStream) {
+          cameraStream.getTracks().forEach(function (t) { t.stop(); });
+          cameraStream = null;
+        }
+        qrVideo.srcObject = null;
+        cameraArea.classList.add('hidden');
+      }
+
+      async function startCameraQrScan() {
+        stopCamera();
+        cameraNote.classList.add('hidden');
+        cameraNote.textContent = '';
+
+        if (!window.isSecureContext) {
+          cameraNote.textContent = 'Camera QR scanning requires HTTPS (e.g. https://' + window.location.hostname + ':8443/zwave/s2). You can still paste the QR code text or full DSK below.';
+          cameraNote.classList.remove('hidden');
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          cameraNote.textContent = 'Camera access is not available in this browser. Paste the QR code text or full DSK below.';
+          cameraNote.classList.remove('hidden');
+          return;
+        }
+        if (typeof window.BarcodeDetector !== 'function') {
+          cameraNote.textContent = 'Live QR decoding is not supported by this browser. Scan the QR code with your phone camera app and paste the text below.';
+          cameraNote.classList.remove('hidden');
+          return;
+        }
+
+        try {
+          const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false
+          });
+          qrVideo.srcObject = cameraStream;
+          cameraArea.classList.remove('hidden');
+
+          qrScanTimer = setInterval(async function () {
+            if (!cameraStream || qrVideo.readyState < 2) return;
+            try {
+              const codes = await detector.detect(qrVideo);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                const raw = codes[0].rawValue.trim();
+                qrText.value = raw;
+                stopCamera();
+                await submitAction('qr', raw);
+              }
+            } catch (e) {
+              // ignore transient frame decode errors
+            }
+          }, 300);
+        } catch (err) {
+          cameraNote.textContent = 'Could not access camera (' + err.message + '). Paste the QR code text or full DSK below.';
+          cameraNote.classList.remove('hidden');
+        }
+      }
+
+      async function submitAction(action, input) {
+        if (!currentSessionId) {
+          setError('No active S2 inclusion prompt.');
+          return;
+        }
+        setError('');
+        try {
+          const res = await fetch(basePath + '/submit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId: currentSessionId,
+              action: action,
+              input: input || ''
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) {
+            setError(data.error || ('Submission failed (HTTP ' + res.status + ')'));
+            return;
+          }
+          stopCamera();
+          pollStatus();
+        } catch (err) {
+          setError('Request failed: ' + err.message);
+        }
+      }
+
+      function render(data) {
+        currentSessionId = data.sessionId || null;
+        const stateChanged = (data.state !== lastRenderedState) || (data.sessionId !== lastRenderedSession);
+        lastRenderedState = data.state;
+        lastRenderedSession = data.sessionId;
+
+        statusBadge.className = 'badge';
+        if (data.state === 'COMPLETED') statusBadge.classList.add('ok');
+        else if (data.state === 'FAILED' || data.state === 'CANCELLED') statusBadge.classList.add('err');
+        else if (data.state === 'AWAITING_KEY_CHOICE' || data.state === 'AWAITING_PIN') statusBadge.classList.add('warn');
+
+        const labels = {
+          IDLE: 'Listening',
+          AWAITING_KEY_CHOICE: 'Action Required: Choose Authentication',
+          AWAITING_PIN: 'Action Required: Enter 5-Digit PIN',
+          IN_PROGRESS: 'Inclusion In Progress',
+          COMPLETED: 'Completed',
+          FAILED: 'Failed',
+          CANCELLED: 'Cancelled'
+        };
+        statusBadge.textContent = labels[data.state] || data.state;
+        statusMessage.textContent = data.message || '';
+
+        if (data.state === 'AWAITING_KEY_CHOICE' || data.state === 'AWAITING_PIN') {
+          const keys = (data.requestedKeys && data.requestedKeys.length) ? ' | Requested: ' + data.requestedKeys.join(', ') : '';
+          metaLine.textContent = 'Node ' + data.nodeId + keys + ' | Time left: ' + data.remainingSeconds + 's';
+          metaLine.classList.remove('hidden');
+        } else {
+          metaLine.classList.add('hidden');
+        }
+
+        if (data.state === 'AWAITING_KEY_CHOICE') {
+          viewIdle.classList.add('hidden');
+          viewPin.classList.add('hidden');
+          viewChoice.classList.remove('hidden');
+          if (data.allowUnauthenticated) {
+            btnChooseUnauth.classList.remove('hidden');
+          } else {
+            btnChooseUnauth.classList.add('hidden');
+          }
+          if (stateChanged) {
+            setError('');
+            qrText.value = '';
+            qrPanel.classList.add('hidden');
+            stopCamera();
+          }
+        } else if (data.state === 'AWAITING_PIN') {
+          viewIdle.classList.add('hidden');
+          viewChoice.classList.add('hidden');
+          viewPin.classList.remove('hidden');
+          partialDskEl.textContent = data.partialDsk || '';
+          if (stateChanged) {
+            setError('');
+            stopCamera();
+            pinInput.value = '';
+            pinInput.focus();
+          }
+        } else {
+          stopCamera();
+          viewChoice.classList.add('hidden');
+          viewPin.classList.add('hidden');
+          viewIdle.classList.remove('hidden');
+        }
+      }
+
+      async function pollStatus() {
+        try {
+          const res = await fetch(basePath + '/status', { cache: 'no-store' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          render(data);
+        } catch (err) {
+          statusBadge.className = 'badge err';
+          statusBadge.textContent = 'Disconnected';
+          statusMessage.textContent = 'Unable to reach openHAB (' + err.message + '). Retrying...';
+        }
+      }
+
+      btnChooseQr.addEventListener('click', function () {
+        setError('');
+        qrPanel.classList.remove('hidden');
+        startCameraQrScan();
+      });
+
+      btnChoosePin.addEventListener('click', function () {
+        submitAction('pin', '');
+      });
+
+      btnChooseUnauth.addEventListener('click', function () {
+        submitAction('unauthenticated', '');
+      });
+
+      btnSubmitQr.addEventListener('click', function () {
+        submitAction('qr', qrText.value);
+      });
+
+      btnSubmitPin.addEventListener('click', function () {
+        submitAction('pin', pinInput.value);
+      });
+
+      pinInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          submitAction('pin', pinInput.value);
+        }
+      });
+
+      btnCancelChoice.addEventListener('click', function () {
+        submitAction('cancel', '');
+      });
+
+      btnCancelPin.addEventListener('click', function () {
+        submitAction('cancel', '');
+      });
+
+      window.addEventListener('pagehide', stopCamera);
+      window.addEventListener('beforeunload', stopCamera);
+
+      pollStatus();
+      setInterval(pollStatus, 1000);
+    })();
+  </script>
+</body>
+</html>
