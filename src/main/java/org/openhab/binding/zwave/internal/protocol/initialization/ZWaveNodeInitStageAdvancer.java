@@ -486,10 +486,13 @@ public class ZWaveNodeInitStageAdvancer {
             return;
         }
 
-        try {
-            Thread.sleep(1000);
-        } catch (InterruptedException e) {
-            // Eat me
+        // S2 bootstrapping has a strict 10s TB1 window for KEX_GET; skip the legacy 1s inclusion delay for S2 nodes
+        if (node.getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2) == null) {
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                // Eat me
+            }
         }
 
         // We just started inclusion so assume the device is awake

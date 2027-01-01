@@ -979,6 +979,14 @@ public class ZWaveTransactionManager {
             logger.trace("Transaction SendNextMessage started: expected cmd: {}",
                     transaction.getExpectedCommandClassCommand());
 
+            // Fire-and-forget transactions (e.g. callbackId == 0 stop frames) complete immediately on send:
+            // don't register a timeout or leave lastTransaction set, and immediately drain the next queued message.
+            if (transaction.getTransactionState() == TransactionState.DONE) {
+                notifyTransactionComplete(transaction);
+                sendNextMessage();
+                return;
+            }
+
             outstandingTransactions.add(transaction);
             logger.trace("Transaction SendNextMessage Transactions outstanding: {}", outstandingTransactions.size());
             transaction.setTimeout(getNextTimer(transaction));

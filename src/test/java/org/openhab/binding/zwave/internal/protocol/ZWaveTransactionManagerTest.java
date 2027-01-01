@@ -27,7 +27,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.openhab.binding.zwave.internal.protocol.SerialMessage.SerialMessageClass;
 import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionPriority;
+import org.openhab.binding.zwave.internal.protocol.serialmessage.AddNodeMessageClass;
+import org.openhab.binding.zwave.internal.protocol.serialmessage.IdentifyNodeMessageClass;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayloadBuilder;
 
@@ -185,6 +188,22 @@ public class ZWaveTransactionManagerTest {
 
         transaction = (ZWaveTransaction) method.invoke(manager, queue);
         assertNull(transaction);
+    }
+
+    @Test
+    public void callbackZeroDoesNotBlockNextTransaction() throws Exception {
+        ZWaveTransactionManager manager = getTransactionManager();
+
+        manager.queueTransactionForSend(new AddNodeMessageClass().doRequestStop(true));
+        manager.queueTransactionForSend(new IdentifyNodeMessageClass().doRequest(37));
+
+        Mockito.verify(controller, Mockito.timeout(1000).times(2)).sendPacket(Mockito.any(SerialMessage.class));
+        assertEquals(2, txQueueCapture.getAllValues().size());
+        assertEquals(SerialMessageClass.AddNodeToNetwork, txQueueCapture.getAllValues().get(0).getMessageClass());
+        assertEquals(0, txQueueCapture.getAllValues().get(0).getCallbackId());
+        assertEquals(SerialMessageClass.IdentifyNode, txQueueCapture.getAllValues().get(1).getMessageClass());
+
+        manager.shutdown();
     }
 
     class test implements Runnable {
