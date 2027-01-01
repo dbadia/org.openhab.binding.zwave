@@ -195,10 +195,21 @@ public class ZWaveNodeInitStageAdvancer {
         initialisationThread = new Thread() {
             @Override
             public void run() {
+                boolean secureExclusive = false;
                 try {
                     if (node.getInclusionTimer() < INCLUSION_TIMER_20_SEC_NANOS) {
                         logger.debug("NODE {}: Node advancer: Node just included ({})", node.getNodeId(),
                                 node.getInclusionTimer());
+                        // Claim exclusive device/secure queue access before IdentifyNode so background retries for
+                        // other nodes (e.g. failing RequestNodeInfo) cannot hijack the queue between inclusion stop,
+                        // IdentifyNode, and S0/S2 secure inclusion frames.
+                        boolean hasS2 = node.getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2) != null;
+                        boolean hasS0 = node.getCommandClass(CommandClass.COMMAND_CLASS_SECURITY) != null
+                                && controller.getSecureInclusionMode() != 2;
+                        if (hasS2 || hasS0) {
+                            controller.setExclusiveTransactionNode(node.getNodeId());
+                            secureExclusive = true;
+                        }
                         doInitialInclusionStages();
                     } else if (currentStage == ZWaveNodeInitStage.HEAL_START) {
                         doHealStages();
@@ -227,6 +238,10 @@ public class ZWaveNodeInitStageAdvancer {
                     if (currentStage.ordinal() <= ZWaveNodeInitStage.INCLUSION_START.ordinal()) {
                         doSecureStages();
                     }
+                    if (secureExclusive) {
+                        controller.clearExclusiveTransactionNode(node.getNodeId());
+                        secureExclusive = false;
+                    }
                     if (stopInitialising()) {
                         return;
                     }
@@ -250,6 +265,10 @@ public class ZWaveNodeInitStageAdvancer {
                     setCurrentStage(ZWaveNodeInitStage.DONE);
                 } catch (Exception e) {
                     logger.error("NODE {}: Error in initialization thread", node.getNodeId(), e);
+                } finally {
+                    if (secureExclusive) {
+                        controller.clearExclusiveTransactionNode(node.getNodeId());
+                    }
                 }
             }
         };

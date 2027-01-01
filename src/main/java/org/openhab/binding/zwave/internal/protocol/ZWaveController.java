@@ -575,6 +575,24 @@ public class ZWaveController {
     }
 
     /**
+     * Restricts device and secure transaction queues to a single node during time-critical S0/S2 secure inclusion.
+     *
+     * @param nodeId the node ID granted exclusive transaction queue access
+     */
+    public void setExclusiveTransactionNode(int nodeId) {
+        transactionManager.setExclusiveNodeId(nodeId);
+    }
+
+    /**
+     * Releases exclusive transaction queue access if held by the given node and resumes queued traffic.
+     *
+     * @param nodeId the node ID releasing exclusive access
+     */
+    public void clearExclusiveTransactionNode(int nodeId) {
+        transactionManager.clearExclusiveNodeId(nodeId);
+    }
+
+    /**
      * Sets the SUC node ID. If the node ID is our node, then we enable server capabilities
      *
      * @param sucNodeId

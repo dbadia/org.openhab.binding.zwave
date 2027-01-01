@@ -188,6 +188,7 @@ public class ZWaveTransactionManager {
             INITIAL_TX_QUEUE_SIZE, new ZWaveTransactionComparator());
     private final PriorityBlockingQueue<ZWaveTransaction> priorityControllerQueue = new PriorityBlockingQueue<>(
             INITIAL_TX_QUEUE_SIZE, new ZWaveTransactionComparator());
+    private volatile Integer exclusiveNodeId = null;
 
     private ZWaveReceiveThread receiveThread;
 
@@ -353,6 +354,42 @@ public class ZWaveTransactionManager {
      */
     public void kickQueue() {
         sendNextMessage();
+    }
+
+    /**
+     * Restricts device-queue and secure-queue dispatch to a single node while time-critical S0/S2 secure inclusion is
+     * active so background transactions for other nodes (e.g. failing RequestNodeInfo or poll retries) cannot
+     * hijack the single-slot transaction queue between security handshake frames and trigger inclusion/nonce timer
+     * expirations. Controller-only queues (priorityControllerQueue, controllerQueue) remain allowed for stick
+     * commands such as AddNodeToNetwork, IdentifyNode, and GetRandom.
+     *
+     * @param nodeId the node ID granted exclusive device/secure queue access
+     */
+    public void setExclusiveNodeId(int nodeId) {
+        synchronized (sendQueue) {
+            logger.debug("NODE {}: Setting exclusive transaction queue access", nodeId);
+            exclusiveNodeId = nodeId;
+        }
+    }
+
+    /**
+     * Releases exclusive device/secure queue access if held by the given node and immediately resumes sending
+     * deferred transactions for other nodes.
+     *
+     * @param nodeId the node ID releasing exclusive access
+     */
+    public void clearExclusiveNodeId(int nodeId) {
+        boolean cleared = false;
+        synchronized (sendQueue) {
+            if (exclusiveNodeId != null && exclusiveNodeId == nodeId) {
+                logger.debug("NODE {}: Releasing exclusive transaction queue access", nodeId);
+                exclusiveNodeId = null;
+                cleared = true;
+            }
+        }
+        if (cleared) {
+            sendNextMessage();
+        }
     }
 
     private void addTransactionToQueue(ZWaveTransaction transaction) {
@@ -843,14 +880,46 @@ public class ZWaveTransactionManager {
         return new Date(nextTimer);
     }
 
+    private ZWaveTransaction pollSecureQueue() {
+        Integer activeExclusiveNodeId = exclusiveNodeId;
+        if (activeExclusiveNodeId == null) {
+            return secureQueue.poll();
+        }
+
+        Collection<ZWaveTransaction> returns = new ArrayList<>();
+        ZWaveTransaction transaction;
+        // Defer secure-queue frames for non-pairing nodes while S0/S2 secure inclusion holds exclusive access
+        while ((transaction = secureQueue.poll()) != null) {
+            if (transaction.getNodeId() != activeExclusiveNodeId) {
+                logger.trace("NODE {}: Deferring secure transaction {} while node {} has exclusive access",
+                        transaction.getNodeId(), transaction.getTransactionId(), activeExclusiveNodeId);
+                returns.add(transaction);
+                continue;
+            }
+            break;
+        }
+
+        secureQueue.addAll(returns);
+        return transaction;
+    }
+
     private ZWaveTransaction getMessageFromQueue(PriorityBlockingQueue<ZWaveTransaction> queue) {
         Collection<ZWaveTransaction> returns = new ArrayList<>();
         ZWaveTransaction transaction;
+        Integer activeExclusiveNodeId = exclusiveNodeId;
         // Note that using the iterator here is not possible since it will not respect the priority
         // We instead use the poll method, and any frames for nodes that can't currently be sent are
         // placed into a separate list, and added to the queue again at the end.
         // This might not be the best approach, but avoids the iterator problem!
         while ((transaction = queue.poll()) != null) {
+            // Defer device-queue frames for other nodes while S0/S2 secure inclusion holds exclusive access
+            if (activeExclusiveNodeId != null && transaction.getNodeId() != activeExclusiveNodeId) {
+                logger.trace("NODE {}: Deferring transaction {} while node {} has exclusive access",
+                        transaction.getNodeId(), transaction.getTransactionId(), activeExclusiveNodeId);
+                returns.add(transaction);
+                continue;
+            }
+
             ZWaveNode node = controller.getNode(transaction.getNodeId());
             if (node == null) {
                 logger.debug("NODE {}: Node not found. Dropping transaction {}.", transaction.getNodeId(), transaction);
@@ -895,7 +964,7 @@ public class ZWaveTransactionManager {
             if (transaction == null) {
                 // If we're sending a NONCE then we want to ignore the sleeping state of the device.
                 // We assume that if the device just sent us a NONCE_REQUEST then it must be awake
-                transaction = secureQueue.poll();
+                transaction = pollSecureQueue();
                 if (transaction != null) {
                     logger.trace("Transaction from secureQueue");
                 } else if (outstandingTransactions.size() == 0) {
