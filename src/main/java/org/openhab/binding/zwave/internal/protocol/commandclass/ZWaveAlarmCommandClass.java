@@ -63,6 +63,9 @@ public class ZWaveAlarmCommandClass extends ZWaveCommandClass
 
     private static final int NOTIFICATION_GET = 4;
     private static final int NOTIFICATION_REPORT = 5;
+
+    private static final int ACCESS_CONTROL_MANUAL_LOCK = 1;
+    private static final int ACCESS_CONTROL_LOCK_JAMMED = 11;
     private static final int NOTIFICATION_SET = 6;
 
     // Version 2
@@ -180,7 +183,28 @@ public class ZWaveAlarmCommandClass extends ZWaveCommandClass
 
         getController().notifyEventListeners(event);
 
+        if (eventType == ReportType.NOTIFICATION && alarmType == AlarmType.ACCESS_CONTROL
+                && notificationEvent >= ACCESS_CONTROL_MANUAL_LOCK && notificationEvent <= ACCESS_CONTROL_LOCK_JAMMED) {
+            refreshDoorLockState(endpoint);
+        }
+
         dynamicDone = true;
+    }
+
+    /**
+     * Locks send the lock/unlock notification once the bolt has stopped, whereas a DOOR_LOCK_REPORT polled right after
+     * a command can still hold the previous state
+     */
+    private void refreshDoorLockState(int endpoint) {
+        ZWaveEndpoint zwaveEndpoint = getNode().getEndpoint(endpoint);
+        ZWaveCommandClass doorLock = zwaveEndpoint == null ? null
+                : zwaveEndpoint.getCommandClass(CommandClass.COMMAND_CLASS_DOOR_LOCK);
+        if (!(doorLock instanceof ZWaveDoorLockCommandClass)) {
+            return;
+        }
+        logger.debug("NODE {}: ACCESS_CONTROL lock event, refreshing DOOR_LOCK state", getNode().getNodeId());
+        getNode()
+                .sendMessage(getNode().encapsulate(((ZWaveDoorLockCommandClass) doorLock).getValueMessage(), endpoint));
     }
 
     @ZWaveResponseHandler(id = NOTIFICATION_SUPPORTED_REPORT, name = "NOTIFICATION_SUPPORTED_REPORT")

@@ -33,7 +33,13 @@ public class ZWaveBindingConstants {
     public final static String CONFIGURATION_PORT = "port";
     public final static String CONFIGURATION_MASTER = "controller_master";
     public final static String CONFIGURATION_SISNODE = "controller_sisnode";
-    public final static String CONFIGURATION_NETWORKKEY = "security_networkkey";
+
+    // Security keys
+    public final static String CONFIGURATION_NETWORKKEY_S2_ACCESS = "security_networkkey_s2_access";
+    public final static String CONFIGURATION_NETWORKKEY_S2_AUTH = "security_networkkey_s2_auth";
+    public final static String CONFIGURATION_NETWORKKEY_S2_UNAUTH = "security_networkkey_s2_unauth";
+    public final static String CONFIGURATION_NETWORKKEY = "security_networkkey"; // S0
+
     public final static String CONFIGURATION_SECUREINCLUSION = "security_inclusionmode";
     public final static String CONFIGURATION_HEALTIME = "heal_time";
     public final static String CONFIGURATION_INCLUSION_MODE = "inclusion_mode";

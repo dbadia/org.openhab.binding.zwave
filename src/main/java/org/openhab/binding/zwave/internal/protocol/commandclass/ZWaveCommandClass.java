@@ -278,6 +278,10 @@ public abstract class ZWaveCommandClass {
                 logger.debug("NODE {}: ArrayIndexOutOfBoundsException {} V{} {} {}", getNode().getNodeId(),
                         getCommandClass(), getVersion(), commands.get(payload.getCommandClassCommand()).name,
                         SerialMessage.bb2hex(payload.getPayloadBuffer()));
+            } else {
+                logger.error("NODE {}: Error in handleApplicationCommandRequest {} V{} {}", getNode().getNodeId(),
+                        getCommandClass(), getVersion(), commands.get(payload.getCommandClassCommand()).name,
+                        e.getCause());
             }
         } catch (IllegalAccessException | IllegalArgumentException e) {
             logger.error("NODE {}: Error in handleApplicationCommandRequest", getNode().getNodeId(), e);
@@ -579,16 +583,16 @@ public abstract class ZWaveCommandClass {
         COMMAND_CLASS_AV_CONTENT_DIRECTORY_MD(0x95, null),
         COMMAND_CLASS_AV_RENDERER_STATUS(0x96, null),
         COMMAND_CLASS_AV_CONTENT_SEARCH_MD(0x97, null),
-        COMMAND_CLASS_SECURITY(0x98, ZWaveSecurityCommandClass.class),
+        COMMAND_CLASS_SECURITY(0x98, ZWaveSecurity0CommandClass.class),
         COMMAND_CLASS_AV_TAGGING_MD(0x99, null),
         COMMAND_CLASS_IP_CONFIGURATION(0x9A, null),
         COMMAND_CLASS_ASSOCIATION_COMMAND_CONFIGURATION(0x9B, null),
         COMMAND_CLASS_SENSOR_ALARM(0x9C, ZWaveAlarmSensorCommandClass.class),
         COMMAND_CLASS_SILENCE_ALARM(0x9D, ZWaveAlarmSilenceCommandClass.class),
         COMMAND_CLASS_SENSOR_CONFIGURATION(0x9E, ZWaveSensorConfigurationCommandClass.class),
-        COMMAND_CLASS_SECURITY_2(0x9F, null),
         COMMAND_CLASS_MARK(0xEF, null),
-        COMMAND_CLASS_NON_INTEROPERABLE(0xF0, null);
+        COMMAND_CLASS_NON_INTEROPERABLE(0xF0, null),
+        COMMAND_CLASS_SECURITY_2(0x9F, ZWaveSecurity2CommandClass.class);
 
         // MANUFACTURER_PROPRIETARY class definitions are defined by the manufacturer and device id
 

@@ -17,13 +17,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.Arrays;
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.openhab.binding.zwave.internal.protocol.ZWaveCommandClassPayload;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAlarmCommandClass.AlarmType;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAlarmCommandClass.ReportType;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAlarmCommandClass.ZWaveAlarmValueEvent;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass;
 import org.openhab.binding.zwave.internal.protocol.event.ZWaveEvent;
+import org.openhab.binding.zwave.internal.protocol.security.crypto.CryptoInitTestHelper;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 
 /**
@@ -32,6 +37,15 @@ import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClass
  * @author Chris Jackson - Initial version
  */
 public class ZWaveAlarmCommandClassTest extends ZWaveCommandClassTest {
+
+    /**
+     * Access Control lock events refresh the door lock state, and encapsulating that message looks up the S2 command
+     * class
+     */
+    @BeforeAll
+    public static void initCrypto() {
+        CryptoInitTestHelper.initCryptoForTesting();
+    }
 
     @Test
     public void Alarm_General_V1() {
@@ -381,5 +395,29 @@ public class ZWaveAlarmCommandClassTest extends ZWaveCommandClassTest {
         assertEquals(ReportType.ALARM, event.getReportType());
         assertEquals(AlarmType.BURGLAR, event.getAlarmType());
         assertEquals(0xFF, event.getAlarmStatus());
+    }
+
+    @Test
+    public void Notification_RemoteUnlockRefreshesDoorLockState() {
+        byte[] packetData = { 0x01, 0x0F, 0x00, 0x04, 0x00, 0x1E, 0x09, 0x71, 0x05, 0x19, 0x01, 0x00, (byte) 0xFF, 0x06,
+                0x04, 0x00, 0x72 };
+
+        processCommandClassMessage(packetData, 8);
+
+        ArgumentCaptor<ZWaveCommandClassTransactionPayload> sent = ArgumentCaptor
+                .forClass(ZWaveCommandClassTransactionPayload.class);
+        Mockito.verify(mockedController).sendData(sent.capture());
+        assertEquals(CommandClass.COMMAND_CLASS_DOOR_LOCK.getKey(), sent.getValue().getCommandClassId());
+        assertEquals(0x02, sent.getValue().getCommandClassCommand());
+    }
+
+    @Test
+    public void Notification_UserCodeAddedDoesNotRefreshDoorLockState() {
+        byte[] packetData = { 0x01, 0x0F, 0x00, 0x04, 0x00, 0x1E, 0x09, 0x71, 0x05, 0x00, 0x00, 0x00, (byte) 0xFF, 0x06,
+                0x0E, 0x00, 0x60 };
+
+        processCommandClassMessage(packetData, 8);
+
+        Mockito.verify(mockedController, Mockito.never()).sendData(ArgumentMatchers.any());
     }
 }

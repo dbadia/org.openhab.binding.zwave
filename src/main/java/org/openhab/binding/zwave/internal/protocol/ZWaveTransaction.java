@@ -154,7 +154,10 @@ public class ZWaveTransaction {
             transactionStateTracker = TransactionState.WAIT_RESPONSE;
             return;
         }
-        if (payload.getSerialMessageClass().requiresRequest()) {
+        // In the Z-Wave Serial API, callbackId == 0 (funcID = 0, used by final ADD_NODE_STOP / REMOVE_NODE_STOP
+        // frames) tells the controller not to send a callback request. Waiting in WAIT_REQUEST would stall the
+        // transaction queue for the 5s timeout and delay S2 KEX_GET past the device's 10s TB1 window.
+        if (payload.getSerialMessageClass().requiresRequest() && getCallbackId() != 0) {
             transactionStateTracker = TransactionState.WAIT_REQUEST;
             return;
         }
@@ -308,8 +311,9 @@ public class ZWaveTransaction {
                     break;
                 }
 
-                // We've received our response - advance
-                if (payload.getSerialMessageClass().requiresRequest()) {
+                // We've received our response - advance; skip WAIT_REQUEST when callbackId == 0 (funcID = 0
+                // tells the controller not to send a callback request, so waiting would stall until timeout)
+                if (payload.getSerialMessageClass().requiresRequest() && getCallbackId() != 0) {
                     transactionStateTracker = TransactionState.WAIT_REQUEST;
                     break;
                 }

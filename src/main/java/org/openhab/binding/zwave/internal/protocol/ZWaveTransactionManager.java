@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.zwave.internal.protocol;
 
+import static org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass.*;
+
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -186,6 +188,7 @@ public class ZWaveTransactionManager {
             INITIAL_TX_QUEUE_SIZE, new ZWaveTransactionComparator());
     private final PriorityBlockingQueue<ZWaveTransaction> priorityControllerQueue = new PriorityBlockingQueue<>(
             INITIAL_TX_QUEUE_SIZE, new ZWaveTransactionComparator());
+    private volatile Integer exclusiveNodeId = null;
 
     private ZWaveReceiveThread receiveThread;
 
@@ -351,6 +354,42 @@ public class ZWaveTransactionManager {
      */
     public void kickQueue() {
         sendNextMessage();
+    }
+
+    /**
+     * Restricts device-queue and secure-queue dispatch to a single node while time-critical S0/S2 secure inclusion is
+     * active so background transactions for other nodes (e.g. failing RequestNodeInfo or poll retries) cannot
+     * hijack the single-slot transaction queue between security handshake frames and trigger inclusion/nonce timer
+     * expirations. Controller-only queues (priorityControllerQueue, controllerQueue) remain allowed for stick
+     * commands such as AddNodeToNetwork, IdentifyNode, and GetRandom.
+     *
+     * @param nodeId the node ID granted exclusive device/secure queue access
+     */
+    public void setExclusiveNodeId(int nodeId) {
+        synchronized (sendQueue) {
+            logger.debug("NODE {}: Setting exclusive transaction queue access", nodeId);
+            exclusiveNodeId = nodeId;
+        }
+    }
+
+    /**
+     * Releases exclusive device/secure queue access if held by the given node and immediately resumes sending
+     * deferred transactions for other nodes.
+     *
+     * @param nodeId the node ID releasing exclusive access
+     */
+    public void clearExclusiveNodeId(int nodeId) {
+        boolean cleared = false;
+        synchronized (sendQueue) {
+            if (exclusiveNodeId != null && exclusiveNodeId == nodeId) {
+                logger.debug("NODE {}: Releasing exclusive transaction queue access", nodeId);
+                exclusiveNodeId = null;
+                cleared = true;
+            }
+        }
+        if (cleared) {
+            sendNextMessage();
+        }
     }
 
     private void addTransactionToQueue(ZWaveTransaction transaction) {
@@ -841,14 +880,46 @@ public class ZWaveTransactionManager {
         return new Date(nextTimer);
     }
 
+    private ZWaveTransaction pollSecureQueue() {
+        Integer activeExclusiveNodeId = exclusiveNodeId;
+        if (activeExclusiveNodeId == null) {
+            return secureQueue.poll();
+        }
+
+        Collection<ZWaveTransaction> returns = new ArrayList<>();
+        ZWaveTransaction transaction;
+        // Defer secure-queue frames for non-pairing nodes while S0/S2 secure inclusion holds exclusive access
+        while ((transaction = secureQueue.poll()) != null) {
+            if (transaction.getNodeId() != activeExclusiveNodeId) {
+                logger.trace("NODE {}: Deferring secure transaction {} while node {} has exclusive access",
+                        transaction.getNodeId(), transaction.getTransactionId(), activeExclusiveNodeId);
+                returns.add(transaction);
+                continue;
+            }
+            break;
+        }
+
+        secureQueue.addAll(returns);
+        return transaction;
+    }
+
     private ZWaveTransaction getMessageFromQueue(PriorityBlockingQueue<ZWaveTransaction> queue) {
         Collection<ZWaveTransaction> returns = new ArrayList<>();
         ZWaveTransaction transaction;
+        Integer activeExclusiveNodeId = exclusiveNodeId;
         // Note that using the iterator here is not possible since it will not respect the priority
         // We instead use the poll method, and any frames for nodes that can't currently be sent are
         // placed into a separate list, and added to the queue again at the end.
         // This might not be the best approach, but avoids the iterator problem!
         while ((transaction = queue.poll()) != null) {
+            // Defer device-queue frames for other nodes while S0/S2 secure inclusion holds exclusive access
+            if (activeExclusiveNodeId != null && transaction.getNodeId() != activeExclusiveNodeId) {
+                logger.trace("NODE {}: Deferring transaction {} while node {} has exclusive access",
+                        transaction.getNodeId(), transaction.getTransactionId(), activeExclusiveNodeId);
+                returns.add(transaction);
+                continue;
+            }
+
             ZWaveNode node = controller.getNode(transaction.getNodeId());
             if (node == null) {
                 logger.debug("NODE {}: Node not found. Dropping transaction {}.", transaction.getNodeId(), transaction);
@@ -893,7 +964,7 @@ public class ZWaveTransactionManager {
             if (transaction == null) {
                 // If we're sending a NONCE then we want to ignore the sleeping state of the device.
                 // We assume that if the device just sent us a NONCE_REQUEST then it must be awake
-                transaction = secureQueue.poll();
+                transaction = pollSecureQueue();
                 if (transaction != null) {
                     logger.trace("Transaction from secureQueue");
                 } else if (outstandingTransactions.size() == 0) {
@@ -911,39 +982,48 @@ public class ZWaveTransactionManager {
                 return;
             }
 
-            SerialMessage serialMessage;
-            // If this requires security, then check if we have a NONCE
+            SerialMessage serialMessage = null;
+            ZWaveNode node = controller.getNode(transaction.getNodeId());
+            ZWaveSecurityCommandClass securityEncapsulationCommand = null; // Will be set if security is needed
+
             if (transaction.getRequiresSecurity()) {
-                logger.trace("NODE {}: Transaction requires security", transaction.getNodeId());
-                ZWaveNode node = controller.getNode(transaction.getNodeId());
-                ZWaveSecurityCommandClass securityCommandClass = (ZWaveSecurityCommandClass) node
-                        .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
-                if (securityCommandClass == null) {
-                    logger.debug("NODE {}: COMMAND_CLASS_SECURITY not found.", transaction.getNodeId());
+                securityEncapsulationCommand = node.getSecurityEncapsulationCommandClass();
+                if (securityEncapsulationCommand == null) {
+                    logger.error(
+                            "NODE {}: transaction required security but no usable security command class was found.",
+                            transaction.getNodeId());
                     return;
                 }
-
-                if (securityCommandClass.isNonceAvailable()) {
+                String abbreviation = securityEncapsulationCommand.getAbbreviation();
+                logger.trace("NODE {}: Transaction requires {}  encapsulation", transaction.getNodeId(), abbreviation);
+                // Check if we have a NONCE
+                if (securityEncapsulationCommand.isNonceAvailable()) {
                     // We have a NONCE, so encapsulate and send
-                    logger.trace("NODE {}: NONCE available so encap and send.", transaction.getNodeId());
-
+                    logger.trace("NODE {}: NONCE available so {} encap and send.", transaction.getNodeId(),
+                            abbreviation);
+                    byte[] encapsulated = securityEncapsulationCommand
+                            .securelyEncapsulateTransaction(transaction.getPayloadBuffer());
+                    if (encapsulated == null) {
+                        logger.error("NODE {}: {} encapsulation failed, transaction dropped", transaction.getNodeId(),
+                                abbreviation);
+                        return;
+                    }
                     ZWaveCommandClassTransactionPayload securePayload = new ZWaveCommandClassTransactionPayload(
-                            transaction.getNodeId(),
-                            securityCommandClass.getSecurityMessageEncapsulation(transaction.getPayloadBuffer()),
-                            TransactionPriority.RealTime, transaction.getExpectedCommandClass(),
-                            transaction.getExpectedCommandClassCommand());
-
+                            transaction.getNodeId(), encapsulated, TransactionPriority.RealTime,
+                            transaction.getExpectedCommandClass(), transaction.getExpectedCommandClassCommand());
                     // Get the serial message for the secure message and add it to our transaction so it correlates
                     // properly
                     serialMessage = securePayload.getSerialMessage();
                     transaction.setSerialMessage(serialMessage);
                 } else {
                     // Request a nonce - create a temporary transaction
-                    // We keep a reference to the original transaction so that if the nonce transaction fails, then we
-                    // fail the real transaction and let the application deal with retries.
-                    transaction = new ZWaveSecureTransaction(transaction, securityCommandClass.getSecurityNonceGet());
+                    // We keep a reference to the original transaction so that if the nonce transaction fails, then
+                    // we fail the real transaction and let the application deal with retries.
+                    transaction = new ZWaveSecureTransaction(transaction,
+                            securityEncapsulationCommand.buildSecurityNonceGet());
                     serialMessage = transaction.getSerialMessage();
                 }
+
             } else {
                 logger.trace("getTransactionToSend 6");
                 serialMessage = transaction.getSerialMessage();
@@ -967,6 +1047,14 @@ public class ZWaveTransactionManager {
                     transaction.getExpectedCommandClass());
             logger.trace("Transaction SendNextMessage started: expected cmd: {}",
                     transaction.getExpectedCommandClassCommand());
+
+            // Fire-and-forget transactions (e.g. callbackId == 0 stop frames) complete immediately on send:
+            // don't register a timeout or leave lastTransaction set, and immediately drain the next queued message.
+            if (transaction.getTransactionState() == TransactionState.DONE) {
+                notifyTransactionComplete(transaction);
+                sendNextMessage();
+                return;
+            }
 
             outstandingTransactions.add(transaction);
             logger.trace("Transaction SendNextMessage Transactions outstanding: {}", outstandingTransactions.size());
@@ -1239,6 +1327,7 @@ public class ZWaveTransactionManager {
 
         private int threadCounter = 0;
 
+        @Override
         public Thread newThread(Runnable r) {
             return new Thread(r, "ZWaveTransactionManager-" + (threadCounter++));
         }

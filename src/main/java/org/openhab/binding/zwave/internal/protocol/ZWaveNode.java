@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.zwave.internal.protocol;
 
+import static org.openhab.binding.zwave.internal.protocol.commandclass.impl.CommandClassSecurity2V1.SECURITY_2_MESSAGE_ENCAPSULATION;
+
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -24,9 +26,11 @@ import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.zwave.internal.HexToIntegerConverter;
+import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionPriority;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveAssociationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCRC16EncapsulationCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass;
@@ -35,6 +39,8 @@ import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiAssoci
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiCommandCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveMultiInstanceCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveNoOperationCommandClass;
+import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity0CommandClass;
+import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurity2CommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveSecurityCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveVersionCommandClass;
 import org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveWakeUpCommandClass;
@@ -44,6 +50,7 @@ import org.openhab.binding.zwave.internal.protocol.event.ZWaveNodeStatusEvent;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStage;
 import org.openhab.binding.zwave.internal.protocol.initialization.ZWaveNodeInitStageAdvancer;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
+import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayloadBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,6 +69,11 @@ public class ZWaveNode {
 
     @XStreamOmitField
     private static final Logger logger = LoggerFactory.getLogger(ZWaveNode.class);
+
+    private static final int SUPERVISION_GET = 0x01;
+    private static final int SUPERVISION_REPORT = 0x02;
+    private static final int SUPERVISION_SESSION_ID_MASK = 0x3F;
+    private static final int SUPERVISION_STATUS_SUCCESS = 0xFF;
 
     @XStreamOmitField
     private ZWaveController controller;
@@ -137,6 +149,10 @@ public class ZWaveNode {
 
     @XStreamOmitField
     Long inclusionTimer = null;
+
+    // This is only false during
+    @XStreamOmitField
+    private AtomicBoolean isSecurityEnabled = new AtomicBoolean(true);
 
     /**
      * Constructor. Creates a new instance of the ZWaveNode class.
@@ -565,6 +581,10 @@ public class ZWaveNode {
         return endpoints.get(0).getCommandClass(commandClass);
     }
 
+    public Set<CommandClass> getSecurityCommandClasses() {
+        return endpoints.get(0).getSecureCommandClasses();
+    }
+
     /**
      * Returns whether a node supports this command class.
      *
@@ -877,7 +897,7 @@ public class ZWaveNode {
     }
 
     public boolean isSecure() {
-        return endpoints.get(0).getSecureCommandClasses().size() != 0;
+        return !endpoints.get(0).getSecureCommandClasses().isEmpty();
     }
 
     /**
@@ -904,7 +924,8 @@ public class ZWaveNode {
 
     public boolean doesMessageRequireSecurityEncapsulation(int endpoint, ZWaveCommandClassPayload payload) {
         // Does this node support security at all?
-        if (endpoints.get(0).getCommandClass(CommandClass.COMMAND_CLASS_SECURITY) == null) {
+        if (endpoints.get(0).getCommandClass(CommandClass.COMMAND_CLASS_SECURITY) == null
+                && endpoints.get(0).getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2) == null) {
             logger.debug("NODE {}: SECURITY not supported", nodeId);
             return false;
         }
@@ -912,9 +933,13 @@ public class ZWaveNode {
         final CommandClass commandClass = CommandClass.getCommandClass(payload.getCommandClassId());
 
         if (CommandClass.COMMAND_CLASS_SECURITY == commandClass) {
-            logger.debug("NODE {}: SECURITY check internal", nodeId);
             // CommandClass.SECURITY is a special case because only some commands get encrypted
-            return ZWaveSecurityCommandClass.doesCommandRequireSecurityEncapsulation(payload.getCommandClassCommand());
+            return ZWaveSecurity0CommandClass.doesCommandRequireSecurityEncapsulation(payload.getCommandClassCommand());
+        }
+
+        if (CommandClass.COMMAND_CLASS_SECURITY_2 == commandClass) {
+            // CommandClass.SECURITY_2 is a special case because only some commands get encrypted
+            return ZWaveSecurity2CommandClass.doesCommandRequireSecurityEncapsulation(payload.getCommandClassCommand());
         }
 
         // PING should not be encrypted
@@ -929,8 +954,43 @@ public class ZWaveNode {
             return true;
         }
 
-        logger.debug("NODE {}: SECURITY NOT required on {}", nodeId, commandClass);
         return false;
+    }
+
+    /**
+     * CC:009F.01.00.21.00B An S2 node only supports its command classes when communication uses its highest granted
+     * Security Class, so everything sent to a securely included S2 node is encrypted
+     */
+    private boolean doesMessageRequireS2Encapsulation(ZWaveCommandClassPayload payload) {
+        ZWaveSecurity2CommandClass security2CommandClass = (ZWaveSecurity2CommandClass) getCommandClass(
+                CommandClass.COMMAND_CLASS_SECURITY_2);
+        if (security2CommandClass == null || !security2CommandClass.isSecurelyIncluded()) {
+            return false;
+        }
+
+        final CommandClass commandClass = CommandClass.getCommandClass(payload.getCommandClassId());
+        if (commandClass == CommandClass.COMMAND_CLASS_SECURITY_2) {
+            return ZWaveSecurity2CommandClass.doesCommandRequireSecurityEncapsulation(payload.getCommandClassCommand());
+        }
+        // Transport Service is applied outside of security encapsulation
+        return commandClass != CommandClass.COMMAND_CLASS_NO_OPERATION
+                && commandClass != CommandClass.COMMAND_CLASS_TRANSPORT_SERVICE
+                && commandClass != CommandClass.COMMAND_CLASS_SECURITY;
+    }
+
+    /**
+     * Gets the command class used to security encapsulate messages to this node. S2 is used once the node has been
+     * securely included with S2, otherwise S0 is used if the node supports it.
+     *
+     * @return the security command class or null if the node can't be sent secure messages
+     */
+    public ZWaveSecurityCommandClass getSecurityEncapsulationCommandClass() {
+        ZWaveSecurity2CommandClass security2CommandClass = (ZWaveSecurity2CommandClass) getCommandClass(
+                CommandClass.COMMAND_CLASS_SECURITY_2);
+        if (security2CommandClass != null && security2CommandClass.isSecurelyIncluded()) {
+            return security2CommandClass;
+        }
+        return (ZWaveSecurity0CommandClass) getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
     }
 
     /**
@@ -1164,14 +1224,16 @@ public class ZWaveNode {
         }
 
         // Check if we need to secure this message
-        if (doesMessageRequireSecurityEncapsulation(0, transaction)) {
-            logger.debug("NODE {}: Command Class {} is required to be secured", nodeId,
-                    CommandClass.getCommandClass(transaction.getCommandClassId()));
+        if (doesMessageRequireSecurityEncapsulation(0, transaction) || doesMessageRequireS2Encapsulation(transaction)) {
+            logger.debug("NODE {}: Command {} 0x{} is required to be secured", nodeId,
+                    CommandClass.getCommandClass(transaction.getCommandClassId()),
+                    Integer.toHexString(transaction.getCommandClassCommand()));
 
             transaction.setRequiresSecurity();
         } else {
-            logger.debug("NODE {}: Command Class {} is NOT required to be secured", nodeId,
-                    CommandClass.getCommandClass(transaction.getCommandClassId()));
+            logger.debug("NODE {}: Command {} 0x{} is NOT required to be secured", nodeId,
+                    CommandClass.getCommandClass(transaction.getCommandClassId()),
+                    Integer.toHexString(transaction.getCommandClassCommand()));
             // Encapsulation the COMMAND_CLASS_CRC16 class if we don't utilise security
         }
 
@@ -1219,6 +1281,8 @@ public class ZWaveNode {
         incrementReceiveCount();
 
         boolean securityDecapOk = false;
+        // This will be non-null if security decapsulation is required
+        ZWaveSecurityCommandClass securityDecapsulationCommandClass = null;
 
         if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_TRANSPORT_SERVICE.getKey()) {
             logger.debug("NODE {}: Decapsulating COMMAND_CLASS_TRANSPORT_SERVICE", getNodeId());
@@ -1233,31 +1297,40 @@ public class ZWaveNode {
                 return null;
             }
 
-            ZWaveSecurityCommandClass securityCommandClass = (ZWaveSecurityCommandClass) endpoints.get(0)
+            // TODO: don't think it is
+            // TODO: S0 - is this really necessary? Seems no as the security class is written in XML - just assign keys
+            // from elsewhere
+            securityDecapsulationCommandClass = (ZWaveSecurityCommandClass) endpoints.get(0)
                     .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
-            if (securityCommandClass == null) {
-                logger.debug("NODE {}: COMMAND_CLASS_SECURITY not found in endpoint 0", getNodeId());
+            // ZWaveSecurity0CommandClass security0CommandClassEndpoint0 = (ZWaveSecurity0CommandClass) endpoints.get(0)
+            // .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY);
+            // if (security0CommandClassEndpoint0 == null) {
+            // logger.debug("NODE {}: COMMAND_CLASS_SECURITY not found in endpoint 0", getNodeId());
+            //
+            // security0CommandClassEndpoint0 = (ZWaveSecurity0CommandClass) ZWaveCommandClass
+            // .getInstance(CommandClass.COMMAND_CLASS_SECURITY.getKey(), this, controller);
+            // if (security0CommandClassEndpoint0 != null) {
+            // logger.debug("NODE {}: Adding COMMAND_CLASS_SECURITY", nodeId);
+            // security0CommandClassEndpoint0.setNetworkKeys(controller.getSecurityKeys());
+            // addCommandClass(security0CommandClassEndpoint0);
+            // } else {
+            // logger.debug("NODE {}: Unable to instantiate COMMAND_CLASS_SECURITY", nodeId);
+            // return null;
+            // }
+            // }
 
-                securityCommandClass = (ZWaveSecurityCommandClass) ZWaveCommandClass
-                        .getInstance(CommandClass.COMMAND_CLASS_SECURITY.getKey(), this, controller);
-                if (securityCommandClass != null) {
-                    logger.debug("NODE {}: Adding COMMAND_CLASS_SECURITY", nodeId);
-                    securityCommandClass.setNetworkKey(controller.getSecurityKey());
-                    addCommandClass(securityCommandClass);
-                } else {
-                    logger.debug("NODE {}: Unable to instantiate COMMAND_CLASS_SECURITY", nodeId);
-                    return null;
-                }
-            }
+        } else if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_SECURITY_2.getKey()
+                && payload.getCommandClassCommand() == SECURITY_2_MESSAGE_ENCAPSULATION) {
 
-            byte[] cleartextData = securityCommandClass.getSecurityMessageDecapsulation(payload.getPayloadBuffer());
-            if (cleartextData == null) {
+            logger.debug("NODE {}: Decapsulating COMMAND_CLASS_SECURITY_2", getNodeId());
+
+            if (endpoints.get(0) == null) {
+                logger.debug("NODE {}: No endpoint 0!", getNodeId());
                 return null;
             }
+            securityDecapsulationCommandClass = (ZWaveSecurityCommandClass) endpoints.get(0)
+                    .getCommandClass(CommandClass.COMMAND_CLASS_SECURITY_2);
 
-            payload = new ZWaveCommandClassPayload(cleartextData);
-
-            securityDecapOk = true;
         } else if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_CRC_16_ENCAP.getKey()
                 && payload.getCommandClassCommand() == 1) {
             logger.debug("NODE {}: Decapsulating COMMAND_CLASS_CRC_16_ENCAP", getNodeId());
@@ -1278,6 +1351,32 @@ public class ZWaveNode {
                 // CRC Failed
                 return null;
             }
+        }
+
+        if (securityDecapsulationCommandClass != null) {
+            // decapsulate the message
+            byte[] cleartextData = securityDecapsulationCommandClass
+                    .decapsulateSecurityMessage(payload.getPayloadBuffer());
+            if (cleartextData == null) {
+                return null;
+            }
+            payload = new ZWaveCommandClassPayload(cleartextData);
+            securityDecapOk = true;
+        }
+
+        Integer supervisionSessionId = null;
+        if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_SUPERVISION.getKey()
+                && payload.getCommandClassCommand() == SUPERVISION_GET) {
+            logger.debug("NODE {}: Decapsulating COMMAND_CLASS_SUPERVISION", getNodeId());
+
+            int encapsulatedLength = payload.getPayloadLength() > 3 ? payload.getPayloadByte(3) : 0;
+            if (encapsulatedLength < 2 || payload.getPayloadLength() < 4 + encapsulatedLength) {
+                logger.debug("NODE {}: COMMAND_CLASS_SUPERVISION corrupted payload {}", getNodeId(),
+                        SerialMessage.bb2hex(payload.getPayloadBuffer()));
+                return null;
+            }
+            supervisionSessionId = payload.getPayloadByte(2) & SUPERVISION_SESSION_ID_MASK;
+            payload = new ZWaveCommandClassPayload(payload, 4, 4 + encapsulatedLength);
         }
 
         int endpointNumber = 0;
@@ -1312,10 +1411,6 @@ public class ZWaveNode {
                         SerialMessage.bb2hex(payload.getPayloadBuffer()));
                 return null;
             }
-        }
-
-        if (payload.getCommandClassId() == CommandClass.COMMAND_CLASS_SUPERVISION.getKey()) {
-            logger.debug("NODE {}: Decapsulating COMMAND_CLASS_SUPERVISION", getNodeId());
         }
 
         List<ZWaveCommandClassPayload> commands = new ArrayList<ZWaveCommandClassPayload>();
@@ -1370,8 +1465,9 @@ public class ZWaveNode {
                     && doesMessageRequireSecurityEncapsulation(endpoint.getEndpointId(), command)) {
                 // Should have been security encapsulation but wasn't!
                 logger.debug(
-                        "NODE {}: Command Class {} was required to be security encapsulated but it wasn't! Message dropped.",
-                        nodeId, zwaveCommandClass.getCommandClass());
+                        "NODE {}: Command {} 0x{} was required to be security encapsulated but it wasn't! Message dropped.",
+                        nodeId, zwaveCommandClass.getCommandClass(),
+                        Integer.toHexString(command.getCommandClassCommand()));
 
                 return Collections.emptyList();
             }
@@ -1383,8 +1479,23 @@ public class ZWaveNode {
             }
         }
 
+        if (supervisionSessionId != null) {
+            sendSupervisionReport(supervisionSessionId);
+        }
+
         // Return the list of commands we've processed
         return commands;
+    }
+
+    /**
+     * Tells the node that the command it sent in a SUPERVISION_GET was handled, otherwise it treats it as not
+     * delivered
+     */
+    private void sendSupervisionReport(int sessionId) {
+        logger.debug("NODE {}: Sending SUPERVISION_REPORT SUCCESS for session {}", getNodeId(), sessionId);
+        sendMessage(new ZWaveCommandClassTransactionPayloadBuilder(getNodeId(), CommandClass.COMMAND_CLASS_SUPERVISION,
+                SUPERVISION_REPORT).withPayload(sessionId, SUPERVISION_STATUS_SUCCESS, 0)
+                .withPriority(TransactionPriority.Immediate).build());
     }
 
     public void sendMessage(ZWaveCommandClassTransactionPayload payload) {

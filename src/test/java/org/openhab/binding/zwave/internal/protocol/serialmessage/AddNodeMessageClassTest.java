@@ -71,6 +71,21 @@ public class AddNodeMessageClassTest {
     }
 
     @Test
+    public void doRequestStopTransactionStart() {
+        AddNodeMessageClass handler = new AddNodeMessageClass();
+
+        ZWaveTransaction stopWithCallback = new ZWaveTransaction(handler.doRequestStop(false));
+        stopWithCallback.getSerialMessage();
+        stopWithCallback.transactionStart();
+        assertEquals(ZWaveTransaction.TransactionState.WAIT_REQUEST, stopWithCallback.getTransactionState());
+
+        ZWaveTransaction stopComplete = new ZWaveTransaction(handler.doRequestStop(true));
+        stopComplete.getSerialMessage();
+        stopComplete.transactionStart();
+        assertEquals(ZWaveTransaction.TransactionState.DONE, stopComplete.getTransactionState());
+    }
+
+    @Test
     public void rxNodeAdd() {
         SerialMessage incomingMessage = new SerialMessage(
                 new byte[] { 0x01, 0x07, 0x00, 0x4A, 0x01, 0x06, 0x11, 0x00, (byte) 0xA4 });

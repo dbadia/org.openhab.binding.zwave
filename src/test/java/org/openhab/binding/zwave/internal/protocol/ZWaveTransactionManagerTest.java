@@ -27,7 +27,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.openhab.binding.zwave.internal.protocol.SerialMessage.SerialMessageClass;
 import org.openhab.binding.zwave.internal.protocol.ZWaveTransaction.TransactionPriority;
+import org.openhab.binding.zwave.internal.protocol.serialmessage.AddNodeMessageClass;
+import org.openhab.binding.zwave.internal.protocol.serialmessage.IdentifyNodeMessageClass;
+import org.openhab.binding.zwave.internal.protocol.serialmessage.RequestNodeInfoMessageClass;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayload;
 import org.openhab.binding.zwave.internal.protocol.transaction.ZWaveCommandClassTransactionPayloadBuilder;
 
@@ -185,6 +189,78 @@ public class ZWaveTransactionManagerTest {
 
         transaction = (ZWaveTransaction) method.invoke(manager, queue);
         assertNull(transaction);
+    }
+
+    @Test
+    public void callbackZeroDoesNotBlockNextTransaction() throws Exception {
+        ZWaveTransactionManager manager = getTransactionManager();
+
+        manager.queueTransactionForSend(new AddNodeMessageClass().doRequestStop(true));
+        manager.queueTransactionForSend(new IdentifyNodeMessageClass().doRequest(37));
+
+        Mockito.verify(controller, Mockito.timeout(1000).times(2)).sendPacket(Mockito.any(SerialMessage.class));
+        assertEquals(2, txQueueCapture.getAllValues().size());
+        assertEquals(SerialMessageClass.AddNodeToNetwork, txQueueCapture.getAllValues().get(0).getMessageClass());
+        assertEquals(0, txQueueCapture.getAllValues().get(0).getCallbackId());
+        assertEquals(SerialMessageClass.IdentifyNode, txQueueCapture.getAllValues().get(1).getMessageClass());
+
+        manager.shutdown();
+    }
+
+    @Test
+    public void exclusiveNodeDefersOtherNodesUntilCleared() throws Exception {
+        ZWaveTransactionManager manager = getTransactionManager();
+        ZWaveNode node15 = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node15.isAwake()).thenReturn(true);
+        Mockito.when(node15.getNodeId()).thenReturn(15);
+        Mockito.when(controller.getNode(15)).thenReturn(node15);
+
+        ZWaveNode node38 = Mockito.mock(ZWaveNode.class);
+        Mockito.when(node38.isAwake()).thenReturn(true);
+        Mockito.when(node38.getNodeId()).thenReturn(38);
+        Mockito.when(controller.getNode(38)).thenReturn(node38);
+
+        manager.setExclusiveNodeId(38);
+
+        // Background RequestNodeInfo for node 15 must be deferred while node 38 has exclusive access
+        manager.queueTransactionForSend(new RequestNodeInfoMessageClass().doRequest(15));
+        // Secure-queue message for another node must also be deferred
+        ZWaveCommandClassTransactionPayload node15Nonce = new ZWaveCommandClassTransactionPayloadBuilder(15,
+                org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass.COMMAND_CLASS_SECURITY_2,
+                0x02).withPriority(TransactionPriority.NonceResponse).build();
+        manager.queueNonceReportForSend(node15Nonce);
+        manager.kickQueue();
+        Mockito.verify(controller, Mockito.after(150).never()).sendPacket(Mockito.any(SerialMessage.class));
+        assertEquals(2, manager.getSendQueueLength(15));
+
+        // Exclusive node's secure-queue message must still be sent immediately
+        ZWaveCommandClassTransactionPayload node38Nonce = new ZWaveCommandClassTransactionPayloadBuilder(38,
+                org.openhab.binding.zwave.internal.protocol.commandclass.ZWaveCommandClass.CommandClass.COMMAND_CLASS_SECURITY_2,
+                0x02).withPriority(TransactionPriority.NonceResponse).build();
+        manager.queueNonceReportForSend(node38Nonce);
+        manager.kickQueue();
+        Mockito.verify(controller, Mockito.timeout(1000).times(1)).sendPacket(Mockito.any(SerialMessage.class));
+        assertEquals(SerialMessageClass.SendData, txQueueCapture.getValue().getMessageClass());
+        assertEquals(38, txQueueCapture.getValue().getMessageNode());
+
+        // Clear the in-flight node 38 transaction so we can verify releasing exclusivity resumes node 15
+        Field lastTransactionField = manager.getClass().getDeclaredField("lastTransaction");
+        lastTransactionField.setAccessible(true);
+        lastTransactionField.set(manager, null);
+        Field outstandingField = manager.getClass().getDeclaredField("outstandingTransactions");
+        outstandingField.setAccessible(true);
+        ((java.util.Collection<?>) outstandingField.get(manager)).clear();
+
+        // Releasing exclusivity for another node ID must be a no-op
+        manager.clearExclusiveNodeId(15);
+        Mockito.verify(controller, Mockito.after(100).times(1)).sendPacket(Mockito.any(SerialMessage.class));
+
+        // Releasing exclusivity for node 38 must immediately resume sending node 15's deferred messages
+        manager.clearExclusiveNodeId(38);
+        Mockito.verify(controller, Mockito.timeout(1000).times(2)).sendPacket(Mockito.any(SerialMessage.class));
+        assertEquals(15, txQueueCapture.getAllValues().get(1).getMessageNode());
+
+        manager.shutdown();
     }
 
     class test implements Runnable {
